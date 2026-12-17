@@ -13,6 +13,9 @@ export interface ServiceItem {
   defaultMessage: string;
   messageOptions: MessageOption[];
   image?: string;
+  idealFor?: string;
+  scopeDeliverables?: string[];
+  timeline?: string;
   displayOrder?: number;
 }
 
@@ -28,6 +31,10 @@ export interface ProjectItem {
   service: string;
   highlights: string[];
   imageUrl?: string;
+  industry?: string;
+  liveUrl?: string;
+  caseStudyUrl?: string;
+  createdAt?: string;
   featured?: boolean;
   displayOrder?: number;
 }
@@ -37,6 +44,13 @@ export interface InsightItem {
   category: string;
   title: string;
   description: string;
+  body?: string;
+  imageUrl?: string;
+  tags?: string[];
+  publishedAt?: string;
+  readTime?: string;
+  featured?: boolean;
+  createdAt?: string;
   displayOrder?: number;
 }
 
@@ -64,15 +78,152 @@ export interface ContactSettings {
   tiktokHandle: string;
 }
 
+export interface ServiceBundle {
+  id?: string;
+  title: string;
+  description: string;
+  included: string[];
+  displayOrder?: number;
+}
+
+export interface EngagementModel {
+  id?: string;
+  icon: 'project' | 'retainer' | 'custom';
+  title: string;
+  description: string;
+  points: string[];
+  displayOrder?: number;
+}
+
+export interface ServiceScopeDetail {
+  idealFor: string;
+  deliverables: string[];
+  timeline: string;
+}
+
+export interface FaqItem {
+  id?: string;
+  question: string;
+  answer: string;
+  displayOrder?: number;
+}
+
+export interface ProcessStepItem {
+  step: string;
+  phase: 'Discover' | 'Plan' | 'Build' | 'Launch & Care';
+  title: string;
+  description: string;
+  deliverable: string;
+}
+
+export interface ProcessPhaseItem {
+  label: ProcessStepItem['phase'];
+  steps: string;
+  targetStep: string;
+}
+
+export interface ProcessStandardItem {
+  icon: 'assets' | 'decision' | 'feedback' | 'goals' | 'scope' | 'reviews' | 'support';
+  title: string;
+  description: string;
+}
+
+export interface TitleDescItem {
+  title: string;
+  description: string;
+}
+
+export interface CoreValueItem {
+  icon: string;
+  title: string;
+  description: string;
+}
+
+export interface HomeCms {
+  heroHeadline: string;
+  heroTagline: string;
+  heroDescription: string;
+  heroImageUrl: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  aboutEyebrow: string;
+  aboutHeading: string;
+  aboutTagline: string;
+  aboutParagraph1: string;
+  aboutParagraph2: string;
+  aboutButtonLabel: string;
+  panelKicker: string;
+  panelHeading: string;
+  panelHighlights: TitleDescItem[];
+  panelTags: string[];
+  whyEyebrow: string;
+  whyHeading: string;
+  whyLead: string;
+  whyItems: TitleDescItem[];
+  miniProcessEyebrow: string;
+  miniProcessHeading: string;
+  miniProcessLead: string;
+  miniProcessSteps: TitleDescItem[];
+  ctaHeading: string;
+  ctaText: string;
+  ctaButtonLabel: string;
+}
+
+export interface AboutCms {
+  heroHeading: string;
+  heroParagraph1: string;
+  heroParagraph2: string;
+  heroPills: string[];
+  missionTitle: string;
+  missionText: string;
+  missionImpact: string;
+  visionTitle: string;
+  visionText: string;
+  visionImpact: string;
+  valuesEyebrow: string;
+  valuesHeading: string;
+  values: CoreValueItem[];
+}
+
+export interface ProcessCms {
+  heroEyebrow: string;
+  heroHeading: string;
+  heroLead: string;
+  workflowEyebrow: string;
+  workflowHeading: string;
+  workflowLead: string;
+  steps: ProcessStepItem[];
+  clientInputsEyebrow: string;
+  clientInputsHeading: string;
+  clientInputsLead: string;
+  clientInputs: ProcessStandardItem[];
+  standardsEyebrow: string;
+  standardsHeading: string;
+  standardsLead: string;
+  standards: ProcessStandardItem[];
+  ctaHeading: string;
+  ctaText: string;
+  ctaButtonLabel: string;
+}
+
+export interface ContactCms {
+  nextHeading: string;
+  nextSteps: TitleDescItem[];
+  faqEyebrow: string;
+  faqHeading: string;
+  faqLead: string;
+  faq: FaqItem[];
+}
+
 export const DEFAULT_CONTACT: ContactSettings = {
   companyEmail: 'ermiasgesgis@gmail.com',
   phone: '+251964257718',
   location: 'Addis Ababa, Ethiopia',
-  workingHours: 'Mon to Mon 24/7',
+  workingHours: '24/7 Support · Always Open',
   telegramUrl: 'https://t.me/ezonedigitalsolutions',
   telegramHandle: '@ezonedigitalsolutions',
-  tiktokUrl: 'https://www.tiktok.com/@ezon.digital.solutions',
-  tiktokHandle: '@ezon.digital.solutions',
+  tiktokUrl: 'https://www.tiktok.com/@ezon.digitalsolutions',
+  tiktokHandle: '@ezon.digitalsolutions',
 };
 
 export const SV: ServiceItem[] = [
@@ -230,6 +381,7 @@ export const PR: ProjectItem[] = [
     category: 'Web',
     icon: 'store',
     title: 'Online Store',
+    industry: 'E-commerce',
     description: 'Responsive e-commerce storefront with product catalogs, cart, and checkout flow.',
     tags: ['HTML/CSS/JS', 'Responsive design', 'Payments-ready layout'],
     service: 'Web Development & E-commerce',
@@ -244,6 +396,7 @@ export const PR: ProjectItem[] = [
     category: 'Marketing',
     icon: 'campaign',
     title: 'Product Launch Campaign',
+    industry: 'Retail',
     description: 'Multi-channel campaign strategy with targeted ad creatives and a reporting dashboard.',
     tags: ['Ad creative', 'Analytics', 'Email'],
     service: 'Digital Marketing & Advertising',
@@ -258,6 +411,7 @@ export const PR: ProjectItem[] = [
     category: 'Video',
     icon: 'video',
     title: 'Brand Promo Video',
+    industry: 'Corporate',
     description: '60-second promotional video edit crafted with custom motion graphics and color grading.',
     tags: ['Editing', 'Motion graphics', 'Color grading'],
     service: 'Video Editing & Production',
@@ -272,6 +426,7 @@ export const PR: ProjectItem[] = [
     category: 'Photography',
     icon: 'photo',
     title: 'Product Photo Set',
+    industry: 'Retail',
     description: 'Commercial product photography and retouched gallery layout built for web and print.',
     tags: ['Studio lighting', 'Retouching'],
     service: 'Photography & Videography',
@@ -286,6 +441,7 @@ export const PR: ProjectItem[] = [
     category: 'Social',
     icon: 'social',
     title: 'Social Media Month',
+    industry: 'Consumer Brand',
     description: 'One-month multi-platform content calendar with tailored visual posts and copywriting.',
     tags: ['Design', 'Scheduling', 'Copywriting'],
     service: 'Social Media Management',
@@ -300,6 +456,7 @@ export const PR: ProjectItem[] = [
     category: 'Web',
     icon: 'web',
     title: 'Corporate Website',
+    industry: 'Corporate',
     description: 'Modern multi-page company website structured around services, team, and inquiries.',
     tags: ['Responsive design', 'SEO basics', 'Accessibility'],
     service: 'Web Development & E-commerce',
@@ -322,53 +479,180 @@ export const PS: [string, string][] = [
   ['Maintenance & Ongoing Support', 'We keep things updated, secure and performing.'],
 ];
 
+const PROCESS_META: Array<{
+  phase: ProcessStepItem['phase'];
+  deliverable: string;
+}> = [
+  { phase: 'Discover', deliverable: 'Discovery Notes' },
+  { phase: 'Discover', deliverable: 'Written Scope & Quote' },
+  { phase: 'Plan', deliverable: 'Roadmap & Milestones' },
+  { phase: 'Build', deliverable: 'Drafts / Staging Preview' },
+  { phase: 'Build', deliverable: 'Refined Final Version' },
+  { phase: 'Launch & Care', deliverable: 'Launch Checklist & Handover' },
+  { phase: 'Launch & Care', deliverable: 'Support & Maintenance Plan' },
+];
+
+export const PROCESS_PHASES: ProcessPhaseItem[] = [
+  { label: 'Discover', steps: 'Steps 1–2', targetStep: '01' },
+  { label: 'Plan', steps: 'Step 3', targetStep: '03' },
+  { label: 'Build', steps: 'Steps 4–5', targetStep: '04' },
+  { label: 'Launch & Care', steps: 'Steps 6–7', targetStep: '06' },
+];
+
+export const PROCESS_STEPS: ProcessStepItem[] = PS.map(([title, description], index) => ({
+  step: String(index + 1).padStart(2, '0'),
+  phase: PROCESS_META[index]?.phase ?? 'Build',
+  title,
+  description,
+  deliverable: PROCESS_META[index]?.deliverable ?? 'Project Deliverable',
+}));
+
+export const PROCESS_CLIENT_INPUTS: ProcessStandardItem[] = [
+  {
+    icon: 'assets',
+    title: 'Brand assets & access',
+    description: 'Logos, brand references, existing content, and platform or hosting access.',
+  },
+  {
+    icon: 'decision',
+    title: 'Decision-maker availability',
+    description: 'A primary contact to confirm directions and approve each milestone.',
+  },
+  {
+    icon: 'feedback',
+    title: 'Milestone feedback',
+    description: 'Clear, consolidated review notes at each checkpoint to keep momentum steady.',
+  },
+  {
+    icon: 'goals',
+    title: 'Clear project goals',
+    description: 'What success looks like for your business, audience, and priorities.',
+  },
+];
+
+export const PROCESS_STANDARDS: ProcessStandardItem[] = [
+  {
+    icon: 'scope',
+    title: 'Written Scope',
+    description:
+      'Every project begins with a clear written summary covering deliverables, responsibilities, and agreed stages before production starts.',
+  },
+  {
+    icon: 'reviews',
+    title: 'Milestone Reviews',
+    description:
+      'Structured review points let your team inspect drafts or staging previews early and share focused feedback before moving forward.',
+  },
+  {
+    icon: 'support',
+    title: 'Post-Launch Support',
+    description:
+      'Once work goes live or is handed over, we provide practical walkthroughs and ongoing maintenance options as your needs grow.',
+  },
+];
+
 export const IN: InsightItem[] = [
   {
     category: 'Digital Marketing',
     title: 'Planning your first online ad campaign',
-    description: 'Sample article. Replace with your own content on setting goals, budgets and measuring results.',
+    description:
+      'A practical guide to setting realistic campaign goals, structuring daily ad budgets, and measuring meaningful leads instead of vanity clicks.',
+    tags: ['Paid Ads', 'Lead Generation', 'Analytics', 'Targeting'],
+    publishedAt: '2026-12-10',
+    readTime: '4 min read',
+    featured: true,
+    body: [
+      'Before launching sponsored ads, decide on the single business outcome you want to drive—whether that is direct WhatsApp or Telegram inquiries, website quote requests, or product orders.',
+      'Start with two focused audience segments rather than dozens of narrow ad sets. Give each campaign clear creative variations—one direct value headline and one benefit-led visual—and ensure your landing destination loads cleanly on mobile.',
+      'Track cost per qualified conversation alongside reach and impressions. Reviewing performance weekly lets you shift budget toward ads that produce real customer conversations.',
+    ].join('\n\n'),
   },
   {
     category: 'Web',
     title: 'What makes a business website easy to use',
-    description: 'Sample article. Replace with your own content on navigation, speed and mobile design.',
+    description:
+      'Key principles behind clear page navigation, fast mobile performance, scannable copy, and conversion paths that help visitors act quickly.',
+    tags: ['UX Design', 'Web Performance', 'Mobile First', 'Conversion'],
+    publishedAt: '2026-12-04',
+    readTime: '5 min read',
+    body: [
+      'Visitors decide within seconds whether your organization offers what they need. Putting your core services, clear location context, and direct contact paths near the top removes friction immediately.',
+      'Keep navigation labels straightforward and consistent across desktop and mobile. Group supporting details cleanly into scannable headings, short paragraphs, and balanced visual cards rather than dense walls of text.',
+      'Finally, test every form, button link, and image across common mobile screens. Fast loading speeds and clean contrast turn casual visitors into confident inquiries.',
+    ].join('\n\n'),
   },
   {
     category: 'Video',
-    title: 'Preparing for a video shoot',
-    description: 'Sample article. Replace with your own content on scripts, locations and shot lists.',
+    title: 'Preparing for a brand video shoot',
+    description:
+      'How pre-production scripts, location scouting, lighting checklists, and structured shot lists keep shoots efficient and on schedule.',
+    tags: ['Video Production', 'Scripting', 'Pre-Production', 'Visuals'],
+    publishedAt: '2026-11-26',
+    readTime: '4 min read',
+    body: [
+      'Great video editing starts before a camera ever turns on. Writing a concise one-page brief outlining the key message, target audience, and final aspect ratios avoids missing essential footage on shoot day.',
+      'Prepare a timed shot list pairing every spoken line or key product benefit with specific b-roll frames, clean audio spaces, and uncluttered backgrounds that complement your brand palette.',
+      'Confirm wardrobe, props, and speaker availability one day prior so production flows calmly and post-production can focus on storytelling, pacing, and motion graphics.',
+    ].join('\n\n'),
   },
   {
     category: 'Social Media',
-    title: 'Building a simple content calendar',
-    description: 'Sample article. Replace with your own content on planning posts around key dates.',
+    title: 'Building a sustainable monthly content calendar',
+    description:
+      'Structuring balanced weekly content pillars across education, behind-the-scenes proof, and timely offers without burning out your team.',
+    tags: ['Content Strategy', 'Social Media', 'Brand Voice', 'Consistency'],
+    publishedAt: '2026-11-18',
+    readTime: '4 min read',
+    body: [
+      'Posting consistently becomes far simpler when you plan around three or four repeatable content pillars: educational tips, real project work, client-focused answers, and clear service invitations.',
+      'Batch copywriting, graphic design, and short-form video exports on a weekly or biweekly rhythm. Leaving one flexible slot per week allows timely updates without breaking your overall cadence.',
+      'Track saves, shares, and meaningful direct replies alongside follower growth so every month builds deeper trust with your audience.',
+    ].join('\n\n'),
   },
   {
     category: 'Business',
     title: 'Choosing the right digital services for your stage',
-    description: 'Sample article. Replace with your own content comparing priorities for new and established businesses.',
+    description:
+      'Comparing foundational digital priorities—from brand positioning and company websites to ongoing campaigns—based on where your business stands today.',
+    tags: ['Digital Strategy', 'Growth Planning', 'Consulting'],
+    publishedAt: '2026-11-09',
+    readTime: '5 min read',
+    body: [
+      'Every organization benefits from digital visibility, yet sequencing your investments correctly saves both time and budget. Launching paid ads before your website, social profile, or inquiry channel is ready creates leaky funnels.',
+      'If you are establishing market presence, prioritize clear messaging, consistent visual identity, and a responsive landing destination first. Once your offer and inquiry flow are solid, layer on targeted advertising and structured content calendars.',
+      'Working from a written multi-stage roadmap keeps internal teams aligned and prevents scattered one-off tools that do not connect cleanly.',
+    ].join('\n\n'),
   },
   {
     category: 'Web',
-    title: 'Getting an online store ready to sell',
-    description: 'Sample article. Replace with your own content on products, payments and delivery.',
+    title: 'Getting an online store ready for real customers',
+    description:
+      'A pre-launch checklist covering high-resolution product photos, structured categories, transparent delivery policies, and friction-free checkout flows.',
+    tags: ['E-commerce', 'Product Catalog', 'Checkout UX', 'Web'],
+    publishedAt: '2026-10-30',
+    readTime: '4 min read',
+    body: [
+      'Online shoppers rely completely on product presentation and clarity to buy with confidence. Consistent product framing, accurate sizing or specification details, and clear pricing belong above the fold.',
+      'Organize categories the way customers browse rather than how internal inventory spreadsheets are named. Keep search and category filters fast so shoppers reach relevant items in two clicks or fewer.',
+      'Before launch, place test orders end-to-end across mobile data connections to verify notifications, delivery expectations, and direct support contacts work without hiccups.',
+    ].join('\n\n'),
   },
 ];
 
 export const VALS: [string, string][] = [
   ['Integrity', 'We are honest about what we can deliver.'],
-  ['Craft', 'We care about the details.'],
+  ['Craft', 'We care about the details and finish every deliverable cleanly.'],
   ['Collaboration', 'We work with clients, not just for them.'],
   ['Innovation', 'We try better ways of solving problems.'],
-  ['Accountability', 'We own our work and follow through.'],
-  ['Respect', 'We value every client and every idea.'],
+  ['Accountability', 'We own our work, communicate early, and follow through.'],
+  ['Respect', 'We value every client, every idea, and every deadline.'],
 ];
 
 export const TEAM: TeamMember[] = [
   {
     name: 'Ermias',
     role: 'Full-Stack Web Developer (Technical Assistant)',
-    specialty: 'Website design and development • Frontend & backend development • E-commerce development',
+    specialty: 'Website design • Frontend & backend • E-commerce',
     email: 'ermiasgesgis@gmail.com',
     tg: '@Orthopia_EG',
     photo: '/Images/Ermi.png',
@@ -377,7 +661,7 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Abdurahman',
     role: 'Marketing & Business Manager',
-    specialty: 'Digital marketing and advertising • Business development • Client relations • Marketing strategy',
+    specialty: 'Digital marketing • Business development • Client strategy',
     email: 'abdu438801@gmail.com',
     tg: '@ilahi_y',
     photo: '/Images/abdurahman.jpg',
@@ -386,7 +670,7 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Abel',
     role: 'Video Editor & Photographer',
-    specialty: 'Video editing and production • Photography and videography • Promotional video creation',
+    specialty: 'Video production • Photography • Promotional media',
     email: 'phetrosabel4@gmail.com',
     tg: '@GRACEFOR',
     photo: '/Images/Abel.jpg',
@@ -395,10 +679,270 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Fikadu',
     role: 'Social Media Manager',
-    specialty: 'Social media account management • Content planning and scheduling • Audience engagement',
+    specialty: 'Social management • Content planning • Audience growth',
     email: 'fikaduindrias@gmail.com',
     tg: '@Fikading',
     photo: '/Images/Fikadu.jpg',
     bio: 'Manages social channels, content calendars, and active community engagement.',
   },
 ];
+
+export const SERVICE_BUNDLES: ServiceBundle[] = [
+  {
+    title: 'Brand Launch Kit',
+    description:
+      'A unified starting package uniting your website foundation, brand messaging, and active social channels.',
+    included: ['Web Development & E-commerce', 'Content Creation', 'Social Media Management'],
+  },
+  {
+    title: 'Media Production Pack',
+    description:
+      'On-location visual shoots paired with edited promotional videos ready for web and social campaigns.',
+    included: ['Photography & Videography', 'Video Editing & Production'],
+  },
+  {
+    title: 'Growth Retainer',
+    description:
+      'Continuous campaign management, fresh creative assets, and structured social publishing for growing brands.',
+    included: ['Digital Marketing & Advertising', 'Social Media Management', 'Content Creation'],
+  },
+];
+
+export const ENGAGEMENT_MODELS: EngagementModel[] = [
+  {
+    icon: 'project',
+    title: 'One-Time Project',
+    description:
+      'Structured delivery for launches, websites, or campaign shoots with agreed milestones and clean handover.',
+    points: ['Defined deliverables & scope', 'Dedicated production timeline'],
+  },
+  {
+    icon: 'retainer',
+    title: 'Monthly Retainer',
+    description:
+      'Consistent ongoing support across social channels, paid campaigns, content creation, and site updates.',
+    points: ['Predictable monthly workflow', 'Regular review & reporting'],
+  },
+  {
+    icon: 'custom',
+    title: 'Custom Multi-Service Scope',
+    description:
+      'A combined roadmap uniting software, creative media, and digital marketing around your priorities.',
+    points: ['Flexible phased rollout', 'Single coordinated EZON team'],
+  },
+];
+
+export const SERVICE_SCOPES: Record<string, ServiceScopeDetail> = {
+  'Digital Marketing & Advertising': {
+    idealFor: 'Businesses seeking targeted reach, quality leads, and clear visibility into ad performance.',
+    deliverables: [
+      'Audience research and campaign channel plan',
+      'Ad copy and creative variations for paid social or search',
+      'Conversion tracking setup and periodic performance summaries',
+    ],
+    timeline: '1–2 weeks for campaign setup; ongoing optimization weekly or monthly',
+  },
+  'Social Media Management': {
+    idealFor: 'Brands wanting a cohesive voice, reliable posting cadence, and stronger audience engagement.',
+    deliverables: [
+      'Monthly content calendar aligned with your business priorities',
+      'On-brand post graphics, captions, and scheduled publishing',
+      'Inbox/comment engagement guidelines and monthly insights summary',
+    ],
+    timeline: 'Ongoing monthly cycle (onboarding and first calendar prepared in ~1 week)',
+  },
+  'Video Editing & Production': {
+    idealFor: 'Teams turning raw footage or product concepts into sharp promotional, social, or explainer videos.',
+    deliverables: [
+      'Edited story cut with pacing, sound balance, and color grading',
+      'Custom lower thirds, motion graphics, and branded title cards',
+      'Web widescreen (16:9) and vertical reel (9:16) exports',
+    ],
+    timeline: '5–10 business days depending on footage length and motion complexity',
+  },
+  'Photography & Videography': {
+    idealFor: 'Companies needing authentic product imagery, team portraits, corporate coverage, or brand reels.',
+    deliverables: [
+      'Pre-shoot creative brief and organized shot list',
+      'Studio or on-location photo and raw video capture session',
+      'High-resolution color-corrected images and clean video selects',
+    ],
+    timeline: '1–2 days on location; edited gallery and selects delivered in 5–7 business days',
+  },
+  'Web Development & E-commerce': {
+    idealFor: 'Organizations launching a modern company site, landing page, or scalable online storefront.',
+    deliverables: [
+      'Responsive mobile-first UI structured for clarity and SEO',
+      'Product catalog, inquiry flows, or CMS management integration',
+      'Cross-browser QA, deployment setup, and handover documentation',
+    ],
+    timeline: '2–6 weeks depending on pages, custom features, and content readiness',
+  },
+  'Content Creation': {
+    idealFor: 'Teams refreshing website copy, campaign messaging, articles, and branded visual assets.',
+    deliverables: [
+      'Structured website, landing-page, or campaign copy drafts',
+      'Branded social graphics, infographics, or editorial blog posts',
+      'Editorial revision pass aligned with your tone of voice',
+    ],
+    timeline: '1–2 weeks per content batch or ongoing weekly production',
+  },
+};
+
+export const SERVICES_FAQ: FaqItem[] = [
+  {
+    question: 'Can we combine multiple services into one project?',
+    answer:
+      'Yes. Combining services—such as web development, content creation, media production, and marketing—keeps your brand visually consistent and reduces turnaround time between teams.',
+  },
+  {
+    question: 'Do you work with international clients outside Ethiopia?',
+    answer:
+      'Yes. We support clients both locally in Ethiopia and internationally using structured remote check-ins, shared milestone reviews, and responsive online communication.',
+  },
+  {
+    question: 'How are quotes prepared before work starts?',
+    answer:
+      'Once you share your goals and selected services, we review the requirements and send a clear written proposal covering deliverables, realistic timeline stages, and transparent options.',
+  },
+  {
+    question: 'What kind of post-launch support do you offer?',
+    answer:
+      'Every project concludes with guided handover and essential support, with optional monthly maintenance, content updates, or ongoing marketing retainers whenever you want us to stay involved.',
+  },
+];
+
+export const CONTACT_FAQ: FaqItem[] = [
+  {
+    question: 'How quickly do you respond to new inquiries?',
+    answer:
+      'We review every request as soon as it arrives and aim to reply the same business day by email or Telegram with clear next steps.',
+  },
+  {
+    question: 'Do you work with international or remote clients?',
+    answer:
+      'Yes. Although our team is based in Addis Ababa, Ethiopia, we partner with businesses and organizations anywhere using video calls, staging links, and milestone check-ins.',
+  },
+  {
+    question: 'Can we combine multiple services in one request?',
+    answer:
+      'Yes. Many clients combine Web Development, Content Creation, Media Production, and Digital Marketing in one coordinated scope—mention the mix you need in your message.',
+  },
+  {
+    question: 'How are quotes prepared after I send this form?',
+    answer:
+      'After reviewing your goals and any follow-up details from a short discovery call, we prepare a clear written scope covering deliverables, timeline stages, and pricing options.',
+  },
+];
+
+export const DEFAULT_HOME_CMS: HomeCms = {
+  heroHeadline: 'EZON',
+  heroTagline: 'Innovating Today. Shaping Tomorrow.',
+  heroDescription:
+    'EZON Digital Solutions helps businesses in Ethiopia and beyond grow through innovative software, digital marketing, creative media, and technology solutions.',
+  heroImageUrl: '/hero-ezon.jpg',
+  heroPrimaryCta: "Let's Work Together",
+  heroSecondaryCta: 'Explore Our Services',
+  aboutEyebrow: 'Who We Are',
+  aboutHeading: 'About EZON',
+  aboutTagline: 'Technology Meets Possibility.',
+  aboutParagraph1:
+    'EZON Digital Solutions is a digital agency serving clients in Ethiopia and internationally. We combine strategy, creative production and technology to help organizations of every size show up clearly and grow online.',
+  aboutParagraph2:
+    'Our approach is simple: listen first, plan carefully, build with care, and stay available after launch.',
+  aboutButtonLabel: 'Learn more about us',
+  panelKicker: 'Unified Digital Partner',
+  panelHeading: 'Strategy, Media & Code Under One Roof',
+  panelHighlights: [
+    {
+      title: 'Integrated Disciplines',
+      description: 'Web, software, digital marketing, and creative media built by one coordinated team.',
+    },
+    {
+      title: 'Ethiopia & Global Scope',
+      description: 'Local market understanding paired with modern engineering and production quality.',
+    },
+    {
+      title: 'End-to-End Continuity',
+      description: 'Clear milestone reviews from discovery through launch and ongoing support.',
+    },
+  ],
+  panelTags: ['Web & Software', 'Marketing & Social', 'Video & Content'],
+  whyEyebrow: 'Our Advantage',
+  whyHeading: 'Why Choose EZON?',
+  whyLead: 'Practical advantages that keep every deliverable cohesive, transparent, and built for growth.',
+  whyItems: WHY.map(([title, description]) => ({ title, description })),
+  miniProcessEyebrow: 'How We Work',
+  miniProcessHeading: 'Our Working Process',
+  miniProcessLead: 'A clear path from first conversation to finished work.',
+  miniProcessSteps: [
+    { title: 'Discover', description: 'We listen and learn about your goals.' },
+    { title: 'Plan', description: 'We shape strategy, scope and timeline.' },
+    { title: 'Build', description: 'We create and refine the work with you.' },
+    { title: 'Deliver', description: 'We launch and support you afterwards.' },
+  ],
+  ctaHeading: "Have an Idea? Let's Build It Together.",
+  ctaText: 'Tell us what you are working on and we will reply with next steps.',
+  ctaButtonLabel: 'Start Your Project',
+};
+
+export const DEFAULT_ABOUT_CMS: AboutCms = {
+  heroHeading: 'Who We Are',
+  heroParagraph1:
+    'EZON Digital Solutions is a technology and creative digital agency delivering software development, website design, IT training, and consultancy.',
+  heroParagraph2:
+    'From digital marketing and social media management to video production, photography, e-commerce, and content creation, we build connected solutions under one roof.',
+  heroPills: ['Software', 'IT Training & Consultancy', 'Digital Marketing', 'Media Production', 'Web & E-Commerce'],
+  missionTitle: 'Our Mission',
+  missionText: 'To help businesses and organizations communicate clearly and grow through well-crafted digital work.',
+  missionImpact: 'Measurable clarity across software, media, and digital growth.',
+  visionTitle: 'Our Vision',
+  visionText: 'To be a trusted digital partner from Ethiopia for clients across the world.',
+  visionImpact: 'Long-term partnerships built for local and global scale.',
+  valuesEyebrow: 'Core Values',
+  valuesHeading: 'Principles That Guide Us',
+  values: VALS.map(([title, description]) => ({ icon: title, title, description })),
+};
+
+export const DEFAULT_PROCESS_CMS: ProcessCms = {
+  heroEyebrow: 'HOW WE WORK',
+  heroHeading: 'Our Process',
+  heroLead: 'Seven steps from first conversation to ongoing support.',
+  workflowEyebrow: 'Step-by-Step Workflow',
+  workflowHeading: 'Seven Stages From Idea to Support',
+  workflowLead: 'Follow each stage from discovery to ongoing support, with a tangible deliverable at each step.',
+  steps: PROCESS_STEPS,
+  clientInputsEyebrow: 'Client Readiness',
+  clientInputsHeading: 'What We Need From You',
+  clientInputsLead: 'Four straightforward inputs from your team help keep every phase moving smoothly.',
+  clientInputs: PROCESS_CLIENT_INPUTS,
+  standardsEyebrow: 'Working Standards',
+  standardsHeading: 'Quality & Communication Standards',
+  standardsLead: 'Consistent practices that keep scope clear, feedback structured, and launches supported.',
+  standards: PROCESS_STANDARDS,
+  ctaHeading: 'Ready to Start at Step One?',
+  ctaText: 'Book an initial consultation — no obligation.',
+  ctaButtonLabel: 'Book a Consultation',
+};
+
+export const DEFAULT_CONTACT_CMS: ContactCms = {
+  nextHeading: 'What Happens Next?',
+  nextSteps: [
+    {
+      title: 'We review your request',
+      description: 'We read your goals, selected service, and budget notes carefully.',
+    },
+    {
+      title: 'Quick discovery call',
+      description: 'We clarify priorities and answer key questions on a brief call or chat.',
+    },
+    {
+      title: 'Written scope & quote',
+      description: 'You receive clear deliverables, milestones, and transparent options.',
+    },
+  ],
+  faqEyebrow: 'Common Questions',
+  faqHeading: 'Contact & Inquiry FAQ',
+  faqLead: 'Quick answers before you reach out.',
+  faq: CONTACT_FAQ,
+};

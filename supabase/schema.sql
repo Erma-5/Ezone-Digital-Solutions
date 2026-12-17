@@ -25,7 +25,6 @@ CREATE POLICY "Admins can view own admin record"
   USING ((select auth.uid()) = user_id);
 
 -- Security-definer helper ensuring RLS checks never depend on client-mutable user metadata
-DROP FUNCTION IF EXISTS public.is_admin();
 CREATE OR REPLACE FUNCTION private.is_admin()
 RETURNS boolean
 LANGUAGE sql
@@ -52,11 +51,18 @@ CREATE TABLE IF NOT EXISTS public.projects (
   service text NOT NULL DEFAULT 'Web Development & E-commerce',
   highlights text[] NOT NULL DEFAULT '{}',
   image_url text,
+  industry text,
+  live_url text,
+  case_study_url text,
   is_featured boolean NOT NULL DEFAULT false,
   display_order integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS industry text;
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS live_url text;
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS case_study_url text;
 
 ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
 
@@ -87,10 +93,17 @@ CREATE TABLE IF NOT EXISTS public.services (
   default_message text NOT NULL DEFAULT '',
   message_options jsonb NOT NULL DEFAULT '[]'::jsonb,
   image_url text,
+  ideal_for text,
+  scope_deliverables text[] NOT NULL DEFAULT '{}',
+  typical_timeline text,
   display_order integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.services ADD COLUMN IF NOT EXISTS ideal_for text;
+ALTER TABLE public.services ADD COLUMN IF NOT EXISTS scope_deliverables text[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.services ADD COLUMN IF NOT EXISTS typical_timeline text;
 
 ALTER TABLE public.services ENABLE ROW LEVEL SECURITY;
 
@@ -116,10 +129,23 @@ CREATE TABLE IF NOT EXISTS public.insights (
   category text NOT NULL CHECK (char_length(category) BETWEEN 1 AND 80),
   title text NOT NULL CHECK (char_length(title) BETWEEN 2 AND 160),
   description text NOT NULL CHECK (char_length(description) BETWEEN 5 AND 2000),
+  body text,
+  image_url text,
+  tags text[] NOT NULL DEFAULT '{}',
+  published_at text,
+  read_time text,
+  is_featured boolean NOT NULL DEFAULT false,
   display_order integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS body text;
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS image_url text;
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS published_at text;
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS read_time text;
+ALTER TABLE public.insights ADD COLUMN IF NOT EXISTS is_featured boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.insights ENABLE ROW LEVEL SECURITY;
 
@@ -200,10 +226,122 @@ DROP POLICY IF EXISTS "Admins update site_settings" ON public.site_settings;
 CREATE POLICY "Admins update site_settings"
   ON public.site_settings FOR UPDATE TO authenticated USING ((select private.is_admin())) WITH CHECK ((select private.is_admin()));
 
+-- 6b. Service Bundles
+CREATE TABLE IF NOT EXISTS public.service_bundles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title text NOT NULL CHECK (char_length(title) BETWEEN 2 AND 120),
+  description text NOT NULL CHECK (char_length(description) BETWEEN 5 AND 600),
+  included text[] NOT NULL DEFAULT '{}',
+  display_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.service_bundles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read service_bundles" ON public.service_bundles;
+CREATE POLICY "Public read service_bundles"
+  ON public.service_bundles FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Admins insert service_bundles" ON public.service_bundles;
+CREATE POLICY "Admins insert service_bundles"
+  ON public.service_bundles FOR INSERT TO authenticated WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins update service_bundles" ON public.service_bundles;
+CREATE POLICY "Admins update service_bundles"
+  ON public.service_bundles FOR UPDATE TO authenticated USING ((select private.is_admin())) WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins delete service_bundles" ON public.service_bundles;
+CREATE POLICY "Admins delete service_bundles"
+  ON public.service_bundles FOR DELETE TO authenticated USING ((select private.is_admin()));
+
+-- 6c. Engagement Models ("Ways to Work With Us")
+CREATE TABLE IF NOT EXISTS public.engagement_models (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  icon text NOT NULL DEFAULT 'project' CHECK (icon IN ('project', 'retainer', 'custom')),
+  title text NOT NULL CHECK (char_length(title) BETWEEN 2 AND 120),
+  description text NOT NULL CHECK (char_length(description) BETWEEN 5 AND 600),
+  points text[] NOT NULL DEFAULT '{}',
+  display_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.engagement_models ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read engagement_models" ON public.engagement_models;
+CREATE POLICY "Public read engagement_models"
+  ON public.engagement_models FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Admins insert engagement_models" ON public.engagement_models;
+CREATE POLICY "Admins insert engagement_models"
+  ON public.engagement_models FOR INSERT TO authenticated WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins update engagement_models" ON public.engagement_models;
+CREATE POLICY "Admins update engagement_models"
+  ON public.engagement_models FOR UPDATE TO authenticated USING ((select private.is_admin())) WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins delete engagement_models" ON public.engagement_models;
+CREATE POLICY "Admins delete engagement_models"
+  ON public.engagement_models FOR DELETE TO authenticated USING ((select private.is_admin()));
+
+-- 6d. Services FAQ
+CREATE TABLE IF NOT EXISTS public.services_faq (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  question text NOT NULL CHECK (char_length(question) BETWEEN 4 AND 300),
+  answer text NOT NULL CHECK (char_length(answer) BETWEEN 5 AND 1500),
+  display_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.services_faq ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read services_faq" ON public.services_faq;
+CREATE POLICY "Public read services_faq"
+  ON public.services_faq FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Admins insert services_faq" ON public.services_faq;
+CREATE POLICY "Admins insert services_faq"
+  ON public.services_faq FOR INSERT TO authenticated WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins update services_faq" ON public.services_faq;
+CREATE POLICY "Admins update services_faq"
+  ON public.services_faq FOR UPDATE TO authenticated USING ((select private.is_admin())) WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins delete services_faq" ON public.services_faq;
+CREATE POLICY "Admins delete services_faq"
+  ON public.services_faq FOR DELETE TO authenticated USING ((select private.is_admin()));
+
+-- 6e. Flexible CMS Content Sections (Home, About, Process, Contact FAQ & Page Copy)
+CREATE TABLE IF NOT EXISTS public.site_content (
+  key text PRIMARY KEY CHECK (key ~ '^[a-z0-9_]{2,60}$'),
+  data jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.site_content ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read site_content" ON public.site_content;
+CREATE POLICY "Public read site_content"
+  ON public.site_content FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Admins insert site_content" ON public.site_content;
+CREATE POLICY "Admins insert site_content"
+  ON public.site_content FOR INSERT TO authenticated WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins update site_content" ON public.site_content;
+CREATE POLICY "Admins update site_content"
+  ON public.site_content FOR UPDATE TO authenticated USING ((select private.is_admin())) WITH CHECK ((select private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins delete site_content" ON public.site_content;
+CREATE POLICY "Admins delete site_content"
+  ON public.site_content FOR DELETE TO authenticated USING ((select private.is_admin()));
+
 -- Explicit Data API grants (RLS still enforces row-level authorization)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT ON public.projects, public.services, public.insights, public.team_members, public.site_settings TO anon, authenticated;
-GRANT INSERT, UPDATE, DELETE ON public.projects, public.services, public.insights, public.team_members, public.site_settings TO authenticated;
+GRANT SELECT ON public.projects, public.services, public.insights, public.team_members, public.site_settings, public.service_bundles, public.engagement_models, public.services_faq, public.site_content TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.projects, public.services, public.insights, public.team_members, public.site_settings, public.service_bundles, public.engagement_models, public.services_faq, public.site_content TO authenticated;
 GRANT SELECT ON public.admin_users TO authenticated;
 
 -- 7. Media Storage Bucket (public read, admin-only upload/modify/delete, strict size & MIME limits)
@@ -231,3 +369,6 @@ DROP POLICY IF EXISTS "Admins delete ezone-media" ON storage.objects;
 CREATE POLICY "Admins delete ezone-media"
   ON storage.objects FOR DELETE TO authenticated
   USING (bucket_id = 'ezone-media' AND (select private.is_admin()));
+
+-- Drop legacy public helper only after all RLS policies reference private.is_admin()
+DROP FUNCTION IF EXISTS public.is_admin();

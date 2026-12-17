@@ -182,10 +182,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.team_members) THEN
     INSERT INTO public.team_members (name, role, specialty, email, telegram, photo_url, bio, display_order)
     VALUES
-      ('Ermias', 'Full-Stack Web Developer (Technical Assistant)', 'Website design and development • Frontend & backend development • E-commerce development', 'ermiasgesgis@gmail.com', '@Orthopia_EG', '/Images/Ermi.png', 'Designs and develops responsive websites, custom web apps, and e-commerce platforms.', 1),
-      ('Abdurahman', 'Marketing & Business Manager', 'Digital marketing and advertising • Business development • Client relations • Marketing strategy', 'abdu438801@gmail.com', '@ilahi_y', '/Images/abdurahman.jpg', 'Leads digital marketing campaigns, business growth, and client partnerships.', 2),
-      ('Abel', 'Video Editor & Photographer', 'Video editing and production • Photography and videography • Promotional video creation', 'phetrosabel4@gmail.com', '@GRACEFOR', '/Images/Abel.jpg', 'Produces promotional videos, commercial photography, and polished visual stories.', 3),
-      ('Fikadu', 'Social Media Manager', 'Social media account management • Content planning and scheduling • Audience engagement', 'fikaduindrias@gmail.com', '@Fikading', '/Images/Fikadu.jpg', 'Manages social channels, content calendars, and active community engagement.', 4);
+      ('Ermias', 'Full-Stack Web Developer (Technical Assistant)', 'Website design • Frontend & backend • E-commerce', 'ermiasgesgis@gmail.com', '@Orthopia_EG', '/Images/Ermi.png', 'Builds responsive websites, full-stack web applications, and e-commerce platforms.', 1),
+      ('Abdurahman', 'Marketing & Business Manager', 'Digital marketing • Business development • Client strategy', 'abdu438801@gmail.com', '@ilahi_y', '/Images/abdurahman.jpg', 'Leads digital marketing campaigns, business growth, and client partnerships.', 2),
+      ('Abel', 'Video Editor & Photographer', 'Video production • Photography • Promotional media', 'phetrosabel4@gmail.com', '@GRACEFOR', '/Images/Abel.jpg', 'Produces promotional videos, commercial photography, and polished visual stories.', 3),
+      ('Fikadu', 'Social Media Manager', 'Social management • Content planning • Audience growth', 'fikaduindrias@gmail.com', '@Fikading', '/Images/Fikadu.jpg', 'Manages social channels, content calendars, and active community engagement.', 4);
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM public.site_settings) THEN
@@ -200,5 +200,73 @@ BEGIN
       'https://www.tiktok.com/@ezon.digital.solutions',
       '@ezon.digital.solutions'
     );
+  END IF;
+
+  -- Backfill Full Scope details onto existing seeded services only if not yet populated
+  UPDATE public.services SET
+    ideal_for = 'Businesses seeking targeted reach, quality leads, and clear visibility into ad performance.',
+    scope_deliverables = ARRAY['Audience research and campaign channel plan', 'Ad copy and creative variations for paid social or search', 'Conversion tracking setup and periodic performance summaries'],
+    typical_timeline = '1–2 weeks for campaign setup; ongoing optimization weekly or monthly'
+  WHERE title = 'Digital Marketing & Advertising' AND ideal_for IS NULL;
+
+  UPDATE public.services SET
+    ideal_for = 'Brands wanting a cohesive voice, reliable posting cadence, and stronger audience engagement.',
+    scope_deliverables = ARRAY['Monthly content calendar aligned with your business priorities', 'On-brand post graphics, captions, and scheduled publishing', 'Inbox/comment engagement guidelines and monthly insights summary'],
+    typical_timeline = 'Ongoing monthly cycle (onboarding and first calendar prepared in ~1 week)'
+  WHERE title = 'Social Media Management' AND ideal_for IS NULL;
+
+  UPDATE public.services SET
+    ideal_for = 'Teams turning raw footage or product concepts into sharp promotional, social, or explainer videos.',
+    scope_deliverables = ARRAY['Edited story cut with pacing, sound balance, and color grading', 'Custom lower thirds, motion graphics, and branded title cards', 'Web widescreen (16:9) and vertical reel (9:16) exports'],
+    typical_timeline = '5–10 business days depending on footage length and motion complexity'
+  WHERE title = 'Video Editing & Production' AND ideal_for IS NULL;
+
+  UPDATE public.services SET
+    ideal_for = 'Companies needing authentic product imagery, team portraits, corporate coverage, or brand reels.',
+    scope_deliverables = ARRAY['Pre-shoot creative brief and organized shot list', 'Studio or on-location photo and raw video capture session', 'High-resolution color-corrected images and clean video selects'],
+    typical_timeline = '1–2 days on location; edited gallery and selects delivered in 5–7 business days'
+  WHERE title = 'Photography & Videography' AND ideal_for IS NULL;
+
+  UPDATE public.services SET
+    ideal_for = 'Organizations launching a modern company site, landing page, or scalable online storefront.',
+    scope_deliverables = ARRAY['Responsive mobile-first UI structured for clarity and SEO', 'Product catalog, inquiry flows, or CMS management integration', 'Cross-browser QA, deployment setup, and handover documentation'],
+    typical_timeline = '2–6 weeks depending on pages, custom features, and content readiness'
+  WHERE title = 'Web Development & E-commerce' AND ideal_for IS NULL;
+
+  UPDATE public.services SET
+    ideal_for = 'Teams refreshing website copy, campaign messaging, articles, and branded visual assets.',
+    scope_deliverables = ARRAY['Structured website, landing-page, or campaign copy drafts', 'Branded social graphics, infographics, or editorial blog posts', 'Editorial revision pass aligned with your tone of voice'],
+    typical_timeline = '1–2 weeks per content batch or ongoing weekly production'
+  WHERE title = 'Content Creation' AND ideal_for IS NULL;
+
+  -- Backfill industry tags onto existing seeded projects only if not yet populated
+  UPDATE public.projects SET industry = 'E-commerce' WHERE title = 'Online Store' AND industry IS NULL;
+  UPDATE public.projects SET industry = 'Retail' WHERE title IN ('Product Launch Campaign', 'Product Photo Set') AND industry IS NULL;
+  UPDATE public.projects SET industry = 'Corporate' WHERE title IN ('Brand Promo Video', 'Corporate Website') AND industry IS NULL;
+  UPDATE public.projects SET industry = 'Consumer Brand' WHERE title = 'Social Media Month' AND industry IS NULL;
+
+  IF NOT EXISTS (SELECT 1 FROM public.service_bundles) THEN
+    INSERT INTO public.service_bundles (title, description, included, display_order)
+    VALUES
+      ('Brand Launch Kit', 'A unified starting package uniting your website foundation, brand messaging, and active social channels.', ARRAY['Web Development & E-commerce', 'Content Creation', 'Social Media Management'], 1),
+      ('Media Production Pack', 'On-location visual shoots paired with edited promotional videos ready for web and social campaigns.', ARRAY['Photography & Videography', 'Video Editing & Production'], 2),
+      ('Growth Retainer', 'Continuous campaign management, fresh creative assets, and structured social publishing for growing brands.', ARRAY['Digital Marketing & Advertising', 'Social Media Management', 'Content Creation'], 3);
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.engagement_models) THEN
+    INSERT INTO public.engagement_models (icon, title, description, points, display_order)
+    VALUES
+      ('project', 'One-Time Project', 'Structured delivery for launches, websites, or campaign shoots with agreed milestones and clean handover.', ARRAY['Defined deliverables & scope', 'Dedicated production timeline'], 1),
+      ('retainer', 'Monthly Retainer', 'Consistent ongoing support across social channels, paid campaigns, content creation, and site updates.', ARRAY['Predictable monthly workflow', 'Regular review & reporting'], 2),
+      ('custom', 'Custom Multi-Service Scope', 'A combined roadmap uniting software, creative media, and digital marketing around your priorities.', ARRAY['Flexible phased rollout', 'Single coordinated EZON team'], 3);
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.services_faq) THEN
+    INSERT INTO public.services_faq (question, answer, display_order)
+    VALUES
+      ('Can we combine multiple services into one project?', 'Yes. Combining services—such as web development, content creation, media production, and marketing—keeps your brand visually consistent and reduces turnaround time between teams.', 1),
+      ('Do you work with international clients outside Ethiopia?', 'Yes. We support clients both locally in Ethiopia and internationally using structured remote check-ins, shared milestone reviews, and responsive online communication.', 2),
+      ('How are quotes prepared before work starts?', 'Once you share your goals and selected services, we review the requirements and send a clear written proposal covering deliverables, realistic timeline stages, and transparent options.', 3),
+      ('What kind of post-launch support do you offer?', 'Every project concludes with guided handover and essential support, with optional monthly maintenance, content updates, or ongoing marketing retainers whenever you want us to stay involved.', 4);
   END IF;
 END $$;
