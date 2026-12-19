@@ -81,20 +81,24 @@ async function sendResendEmail(
   if (cc.length > 0) payload.cc = cc;
   if (replyTo) payload.reply_to = replyTo;
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => `HTTP ${res.status}`);
-    return { ok: false, error: errText.slice(0, 200) };
+    if (!res.ok) {
+      const errText = await res.text().catch(() => `HTTP ${res.status}`);
+      return { ok: false, error: errText.slice(0, 200) };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'fetch_failed' };
   }
-  return { ok: true };
 }
 
 Deno.serve(async (req: Request) => {
@@ -108,10 +112,10 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-  const resendApiKey = Deno.env.get('RESEND_API_KEY') || '';
-  const fromEmail = Deno.env.get('EZON_FROM_EMAIL') || 'EZON Notifications <onboarding@resend.dev>';
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
+  const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
+  const resendApiKey = (Deno.env.get('RESEND_API_KEY') || '').trim();
+  const fromEmail = (Deno.env.get('EZON_FROM_EMAIL') || 'EZON Notifications <onboarding@resend.dev>').trim();
 
   if (!supabaseUrl || !serviceRoleKey) {
     return new Response(JSON.stringify({ ok: false, delivered: false, reason: 'missing_supabase_env' }), {
@@ -135,6 +139,20 @@ Deno.serve(async (req: Request) => {
   }
 
   const action = typeof body.action === 'string' ? body.action : 'new_request';
+
+  if (action === 'health') {
+    const { error: pingErr } = await adminClient.from('service_requests').select('id').limit(1);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        hasSupabaseEnv: Boolean(supabaseUrl && serviceRoleKey),
+        hasResendKey: Boolean(resendApiKey),
+        dbReadable: !pingErr,
+        dbError: pingErr ? pingErr.message : undefined,
+      }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    );
+  }
 
   if (action === 'daily_summary') {
     const authorized = await isSuperadminCaller(req, adminClient, true);
@@ -358,7 +376,17 @@ Deno.serve(async (req: Request) => {
     adminClient.from('admin_directory').select('*').eq('is_active', true),
   ]);
 
-  if (reqErr || !reqRow) {
+  if (reqErr) {
+    return new Response(
+      JSON.stringify({ ok: false, delivered: false, reason: `db_error:${reqErr.message}` }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    );
+  }
+
+  if (!reqRow) {
     return new Response(JSON.stringify({ ok: false, delivered: false, reason: 'request_not_found' }), {
       status: 404,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

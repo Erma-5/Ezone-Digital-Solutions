@@ -979,6 +979,10 @@ export default function App() {
       return;
     }
 
+    if (emailRes.reason) {
+      console.warn('[EZON email notification fallback]', emailRes.reason);
+    }
+
     // 3. Reliable fallback mailto draft pre-addressed to the assigned admin with blur/visibility/timeout detection.
     let settled = false;
 

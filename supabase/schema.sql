@@ -1099,13 +1099,14 @@ EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 -- Explicit Data API grants (RLS still enforces row-level authorization)
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON public.projects, public.services, public.insights, public.team_members, public.site_settings, public.service_bundles, public.engagement_models, public.services_faq, public.site_content TO anon, authenticated;
 GRANT INSERT ON public.service_requests TO anon, authenticated;
 GRANT INSERT, UPDATE, DELETE ON public.projects, public.services, public.insights, public.team_members, public.site_settings, public.service_bundles, public.engagement_models, public.services_faq, public.site_content TO authenticated;
 GRANT SELECT, UPDATE, DELETE ON public.service_requests, public.admin_notifications TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_tasks TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_users, public.admin_directory TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 
 -- 7. Media Storage Bucket (public read, admin-only upload/modify/delete, strict size & MIME limits)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

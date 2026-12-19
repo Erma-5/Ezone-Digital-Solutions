@@ -862,6 +862,12 @@ export default function AdminRequestsPanel({
                   <span className="ct-row-label">Budget</span>
                   <div className="req-detail-val">{selectedRequest.budget || 'Prefer not to say'}</div>
                 </div>
+                {adminUser.isSuperadmin && (
+                  <div>
+                    <span className="ct-row-label">Email Alert Status</span>
+                    <div className="req-detail-val">{selectedRequest.emailStatus || 'pending'}</div>
+                  </div>
+                )}
               </div>
 
               <h4>Client Message</h4>
