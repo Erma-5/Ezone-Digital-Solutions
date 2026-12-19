@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState, type FormEvent } from
 const AdminPortal = lazy(() => import('./components/AdminPortal'));
 import {
   DEFAULT_ABOUT_CMS,
+  DEFAULT_ADMIN_DIRECTORY,
   DEFAULT_CONTACT,
   DEFAULT_CONTACT_CMS,
   DEFAULT_HOME_CMS,
@@ -31,11 +32,15 @@ import {
   type ServiceItem,
   type TeamMember,
 } from './data/siteData';
+import { findAdminEntry } from './lib/requestRouting';
 import {
   fetchSiteContent,
   sanitizeExternalUrl,
   sanitizeMediaUrl,
+  sendRequestEmailNotification,
+  submitServiceRequest,
   verifyCurrentAdmin,
+  type AdminAuthUser,
 } from './lib/supabase';
 
 function safeImgSrc(url?: string): string {
@@ -652,7 +657,7 @@ function WhyBadgeIcon({ index }: { index: number }) {
 }
 
 function getRoute(): RouteKey {
-  const raw = (window.location.hash.slice(1) || 'home').split('?')[0];
+  const raw = (window.location.hash.slice(1) || 'home').split('?')[0].replace(/^\/+/, '');
   return raw in T ? (raw as RouteKey) : '404';
 }
 
@@ -710,7 +715,7 @@ export default function App() {
   const [contactCms, setContactCms] = useState<ContactCms>(DEFAULT_CONTACT_CMS);
   const [siteContentReady, setSiteContentReady] = useState(false);
   const [fromBackend, setFromBackend] = useState(false);
-  const [adminUser, setAdminUser] = useState<{ email: string; userId: string } | null>(null);
+  const [adminUser, setAdminUser] = useState<AdminAuthUser | null>(null);
 
   const [nm, setNm] = useState('');
   const [em, setEm] = useState('');
@@ -724,7 +729,14 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [hpf, setHpf] = useState('');
   const [errs, setErrs] = useState<{ nm?: string; em?: string; svc?: string; ms?: string; privacy?: string }>({});
-  const [st, setSt] = useState<{ type: 'ok' | 'bad' | 'timeout'; url?: string } | null>(null);
+  const [st, setSt] = useState<{
+    type: 'ok' | 'bad' | 'timeout';
+    url?: string;
+    dbSaved?: boolean;
+    delivered?: boolean;
+    routedToName?: string;
+    routedToEmail?: string;
+  } | null>(null);
 
   const loadContent = useCallback(async () => {
     const bundle = await fetchSiteContent();
@@ -777,7 +789,7 @@ export default function App() {
       if (!rawBundle && list.length === 1 && (list[0] === 'Initial Consultation' || services.some((s) => s.title === list[0]))) {
         setSvc(list[0]);
       } else {
-        setSvc('Other / Not sure');
+        setSvc('Multiple / Not Sure Yet');
       }
 
       const lines: string[] = ['Hello EZON Digital Solutions,'];
@@ -881,7 +893,7 @@ export default function App() {
   const safeTelegramUrl = sanitizeExternalUrl(contact.telegramUrl) || DEFAULT_CONTACT.telegramUrl;
   const safeTiktokUrl = sanitizeExternalUrl(contact.tiktokUrl) || DEFAULT_CONTACT.tiktokUrl;
 
-  const onSubmit = (e: FormEvent) => {
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSt(null);
@@ -897,11 +909,70 @@ export default function App() {
     if (er.nm || er.em || er.svc || er.ms || er.privacy) return;
     if (hpf) return;
 
-    const targetEmail = (contact.companyEmail || 'ermiasgesgis@gmail.com').trim();
-    const body = `Name: ${v.nm}\nEmail: ${v.em}\nPhone: ${ph || '-'}\nOrganization: ${og || '-'}\nService: ${v.svc}\nBudget: ${bd || '-'}\n\nMessage:\n${v.ms}`;
-    const url = `mailto:${targetEmail}?subject=${encodeURIComponent(`Quote request: ${v.svc}`)}&body=${encodeURIComponent(body)}`;
-
     setSubmitting(true);
+
+    // 1. Save to Supabase Postgres FIRST so DB triggers route & notify assigned admins regardless of email outcome.
+    const dbRes = await submitServiceRequest({
+      name: v.nm,
+      email: v.em,
+      phone: ph,
+      organization: og,
+      service: v.svc,
+      budget: bd,
+      message: v.ms,
+    });
+
+    const assignedEntry = findAdminEntry(dbRes.routing.assignedAdmin, DEFAULT_ADMIN_DIRECTORY);
+    const fallbackSuperEmail = (contact.companyEmail || 'ermiasgesgis@gmail.com').trim();
+    const targetEmail = assignedEntry.email || fallbackSuperEmail;
+
+    const ccEmails: string[] = [];
+    dbRes.routing.ccAdmins.forEach((key) => {
+      const ccAdmin = findAdminEntry(key, DEFAULT_ADMIN_DIRECTORY);
+      if (ccAdmin.email && ccAdmin.email.toLowerCase() !== targetEmail.toLowerCase() && !ccEmails.includes(ccAdmin.email)) {
+        ccEmails.push(ccAdmin.email);
+      }
+    });
+    if (targetEmail.toLowerCase() !== fallbackSuperEmail.toLowerCase() && !ccEmails.includes(fallbackSuperEmail)) {
+      ccEmails.push(fallbackSuperEmail);
+    }
+
+    const adminPortalLink = `${window.location.origin}/#/admin?tab=requests&request=${encodeURIComponent(dbRes.requestId)}`;
+    const body = `Name: ${v.nm}\nEmail: ${v.em}\nPhone: ${ph || '-'}\nOrganization: ${og || '-'}\nService: ${v.svc}\nBudget: ${bd || '-'}\nRouted To: ${assignedEntry.name}\n\nMessage:\n${v.ms}\n\nView Notification in Admin Portal:\n${adminPortalLink}`;
+    const ccQuery = ccEmails.length > 0 ? `&cc=${encodeURIComponent(ccEmails.join(','))}` : '';
+    const mailtoUrl = `mailto:${targetEmail}?subject=${encodeURIComponent(`New Request: ${v.svc} — ${v.nm}`)}${ccQuery}&body=${encodeURIComponent(body)}`;
+
+    // 2. Attempt automated server-side email delivery next; failures never block the saved submission.
+    const emailRes = dbRes.savedToDb
+      ? await sendRequestEmailNotification(dbRes.requestId)
+      : { delivered: false, reason: 'db_not_saved' };
+
+    const resetSubmittedForm = () => {
+      setNm('');
+      setEm('');
+      setPh('');
+      setOg('');
+      setBd('');
+      setMs('');
+      setMsgOpt('custom');
+      setAgreePrivacy(false);
+    };
+
+    if (emailRes.delivered) {
+      setSubmitting(false);
+      setSt({
+        type: 'ok',
+        url: mailtoUrl,
+        dbSaved: dbRes.savedToDb,
+        delivered: true,
+        routedToName: assignedEntry.name,
+        routedToEmail: targetEmail,
+      });
+      if (dbRes.savedToDb) resetSubmittedForm();
+      return;
+    }
+
+    // 3. Reliable fallback mailto draft pre-addressed to the assigned admin with blur/visibility/timeout detection.
     let settled = false;
 
     const cleanup = () => {
@@ -915,7 +986,15 @@ export default function App() {
       settled = true;
       cleanup();
       setSubmitting(false);
-      setSt({ type: 'ok', url });
+      setSt({
+        type: 'ok',
+        url: mailtoUrl,
+        dbSaved: dbRes.savedToDb,
+        delivered: false,
+        routedToName: assignedEntry.name,
+        routedToEmail: targetEmail,
+      });
+      if (dbRes.savedToDb) resetSubmittedForm();
     };
 
     const handleVisibility = () => {
@@ -927,7 +1006,15 @@ export default function App() {
       settled = true;
       cleanup();
       setSubmitting(false);
-      setSt({ type: 'timeout', url });
+      setSt({
+        type: dbRes.savedToDb ? 'ok' : 'timeout',
+        url: mailtoUrl,
+        dbSaved: dbRes.savedToDb,
+        delivered: false,
+        routedToName: assignedEntry.name,
+        routedToEmail: targetEmail,
+      });
+      if (dbRes.savedToDb) resetSubmittedForm();
     }, 1800);
 
     window.addEventListener('blur', handleAppHandoff);
@@ -935,13 +1022,20 @@ export default function App() {
 
     window.setTimeout(() => {
       try {
-        window.location.href = url;
+        window.location.href = mailtoUrl;
       } catch {
         if (!settled) {
           settled = true;
           cleanup();
           setSubmitting(false);
-          setSt({ type: 'bad', url });
+          setSt({
+            type: dbRes.savedToDb ? 'ok' : 'bad',
+            url: mailtoUrl,
+            dbSaved: dbRes.savedToDb,
+            delivered: false,
+            routedToName: assignedEntry.name,
+            routedToEmail: targetEmail,
+          });
         }
       }
     }, 220);
@@ -2487,7 +2581,10 @@ export default function App() {
                             {svc === 'Initial Consultation' && (
                               <option value="Initial Consultation">Initial Consultation</option>
                             )}
-                            <option value="Other / Not sure">Other / Not sure</option>
+                            <option value="Multiple / Not Sure Yet">Multiple / Not Sure Yet</option>
+                            {svc === 'Other / Not sure' && (
+                              <option value="Other / Not sure">Other / Not sure</option>
+                            )}
                           </select>
                           <div className="err">{errs.svc}</div>
                         </div>
@@ -2590,29 +2687,43 @@ export default function App() {
                       <div>
                         <button className="btn ct-submit-btn" type="submit" disabled={submitting}>
                           {submitting && <span className="btn-spin" aria-hidden="true" />}
-                          <span>{submitting ? 'Preparing Email Draft...' : 'Send Message'}</span>
+                          <span>{submitting ? 'Submitting & Routing Request...' : 'Send Message'}</span>
                         </button>
                       </div>
 
                       {st?.type === 'ok' && (
                         <div id="st" role="status" aria-live="polite">
-                          <strong>Email draft ready:</strong> Your email client is opening with your inquiry to{' '}
-                          <strong>{officialEmail}</strong>. If nothing appeared,{' '}
-                          <a href={st.url}>open your email draft here</a> or message us on{' '}
-                          <a href={safeTelegramUrl} target="_blank" rel="noopener noreferrer">Telegram</a>.
+                          {st.dbSaved ? (
+                            <>
+                              <strong>Request submitted &amp; routed to {st.routedToName || 'our team'}:</strong>{' '}
+                              {st.delivered
+                                ? 'Your inquiry has been saved and an email notification was sent automatically.'
+                                : 'Your inquiry has been saved to our Admin Portal and assigned internally.'}{' '}
+                              If you also want to message directly,{' '}
+                              <a href={st.url}>open an email draft to {st.routedToEmail || officialEmail}</a> or reach us on{' '}
+                              <a href={safeTelegramUrl} target="_blank" rel="noopener noreferrer">Telegram</a>.
+                            </>
+                          ) : (
+                            <>
+                              <strong>Email draft ready:</strong> Your email client is opening with your inquiry to{' '}
+                              <strong>{st.routedToEmail || officialEmail}</strong>. If nothing appeared,{' '}
+                              <a href={st.url}>open your email draft here</a> or message us on{' '}
+                              <a href={safeTelegramUrl} target="_blank" rel="noopener noreferrer">Telegram</a>.
+                            </>
+                          )}
                         </div>
                       )}
                       {st?.type === 'timeout' && (
                         <div id="st" className="warn" role="status" aria-live="polite">
                           <strong>Email app did not respond automatically:</strong>{' '}
-                          <a href={st.url}>Click here to open your draft to {officialEmail}</a>, copy our address above, or reach us directly on{' '}
+                          <a href={st.url}>Click here to open your draft to {st.routedToEmail || officialEmail}</a>, copy our address above, or reach us directly on{' '}
                           <a href={safeTelegramUrl} target="_blank" rel="noopener noreferrer">Telegram</a>.
                         </div>
                       )}
                       {st?.type === 'bad' && (
                         <div id="st" className="bad" role="status" aria-live="polite">
                           <strong>Unable to launch email app:</strong> Email us directly at{' '}
-                          <a href={st.url || `mailto:${officialEmail}`}>{officialEmail}</a> or use{' '}
+                          <a href={st.url || `mailto:${st.routedToEmail || officialEmail}`}>{st.routedToEmail || officialEmail}</a> or use{' '}
                           <a href={safeTelegramUrl} target="_blank" rel="noopener noreferrer">Telegram</a>.
                         </div>
                       )}
@@ -2779,37 +2890,46 @@ export default function App() {
           );
         })()}
 
-        {route === 'admin' && (
-          <Suspense
-            fallback={
-              <div className="sec">
-                <div className="wrap">
-                  <p>Loading admin portal...</p>
+        {route === 'admin' && (() => {
+          const q = getHashQuery();
+          const initialTab = q.get('tab') || undefined;
+          const initialRequestId = q.get('request') || undefined;
+          const initialTaskId = q.get('task') || undefined;
+          return (
+            <Suspense
+              fallback={
+                <div className="sec">
+                  <div className="wrap">
+                    <p>Loading admin portal...</p>
+                  </div>
                 </div>
-              </div>
-            }
-          >
-            <AdminPortal
-              adminUser={adminUser}
-              onAdminAuthChange={setAdminUser}
-              projects={projects}
-              services={services}
-              bundles={bundles}
-              engagementModels={engagementModels}
-              servicesFaq={servicesFaq}
-              insights={insights}
-              team={team}
-              contact={contact}
-              homeCms={homeCms}
-              aboutCms={aboutCms}
-              processCms={processCms}
-              contactCms={contactCms}
-              siteContentReady={siteContentReady}
-              fromBackend={fromBackend}
-              onReloadContent={loadContent}
-            />
-          </Suspense>
-        )}
+              }
+            >
+              <AdminPortal
+                adminUser={adminUser}
+                onAdminAuthChange={setAdminUser}
+                initialTab={initialTab}
+                initialRequestId={initialRequestId}
+                initialTaskId={initialTaskId}
+                projects={projects}
+                services={services}
+                bundles={bundles}
+                engagementModels={engagementModels}
+                servicesFaq={servicesFaq}
+                insights={insights}
+                team={team}
+                contact={contact}
+                homeCms={homeCms}
+                aboutCms={aboutCms}
+                processCms={processCms}
+                contactCms={contactCms}
+                siteContentReady={siteContentReady}
+                fromBackend={fromBackend}
+                onReloadContent={loadContent}
+              />
+            </Suspense>
+          );
+        })()}
 
         {route === '404' && (
           <div className="page">

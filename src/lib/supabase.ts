@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   DEFAULT_ABOUT_CMS,
+  DEFAULT_ADMIN_DIRECTORY,
   DEFAULT_CONTACT,
   DEFAULT_CONTACT_CMS,
   DEFAULT_HOME_CMS,
@@ -13,6 +14,11 @@ import {
   SV,
   TEAM,
   type AboutCms,
+  type AdminDirectoryEntry,
+  type AdminKey,
+  type AdminNotificationRecord,
+  type AdminRole,
+  type AdminTaskRecord,
   type ContactCms,
   type ContactSettings,
   type EngagementModel,
@@ -20,16 +26,23 @@ import {
   type HomeCms,
   type InsightItem,
   type MessageOption,
+  type NotificationKind,
   type ProcessCms,
   type ProcessStandardItem,
   type ProcessStepItem,
   type ProjectIconKind,
   type ProjectItem,
+  type RequestStatus,
   type ServiceBundle,
   type ServiceItem,
+  type ServiceRequestRecord,
+  type SuperadminAlertMode,
+  type TaskPriority,
+  type TaskStatus,
   type TeamMember,
   type TitleDescItem,
 } from '../data/siteData';
+import { findAdminEntry, routeServiceRequest, type RoutingDecision } from './requestRouting';
 
 const rawUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || '';
 const rawAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
@@ -582,26 +595,93 @@ export async function fetchSiteContent(): Promise<SiteContentBundle> {
   }
 }
 
+export interface AdminAuthUser {
+  userId: string;
+  email: string;
+  adminKey: AdminKey;
+  name: string;
+  roleTitle: string;
+  adminRole: AdminRole;
+  telegram?: string;
+  isSuperadmin: boolean;
+}
+
+function resolveAdminProfile(
+  userId: string,
+  rawEmail: string,
+  row?: Record<string, unknown> | null,
+  dirRows?: AdminDirectoryEntry[],
+): AdminAuthUser {
+  const email = String(row?.email || rawEmail || '').trim().toLowerCase();
+  const dirList = dirRows && dirRows.length > 0 ? dirRows : DEFAULT_ADMIN_DIRECTORY;
+  const dirMatch = dirList.find((d) => d.email.toLowerCase() === email);
+  const rawKey = typeof row?.admin_key === 'string' && row.admin_key ? row.admin_key : dirMatch?.adminKey;
+  const adminKey =
+    rawKey ||
+    (email === 'ermiasgesgis@gmail.com'
+      ? 'ermias'
+      : email === 'abdu438801@gmail.com'
+        ? 'abdurahman'
+        : email === 'phetrosabel4@gmail.com'
+          ? 'abel'
+          : email === 'fikaduindrias@gmail.com'
+            ? 'fikadu'
+            : email.split('@')[0] || 'admin');
+
+  const rawRole = row?.admin_role === 'superadmin' || dirMatch?.adminRole === 'superadmin' || email === 'ermiasgesgis@gmail.com'
+    ? 'superadmin'
+    : 'admin';
+
+  const fallback = findAdminEntry(adminKey, dirList);
+  return {
+    userId,
+    email,
+    adminKey,
+    name: strVal(row?.name, fallback.name),
+    roleTitle: strVal(row?.role_title, fallback.roleTitle),
+    adminRole: rawRole,
+    telegram: typeof row?.telegram === 'string' && row.telegram ? row.telegram : fallback.telegram,
+    isSuperadmin: rawRole === 'superadmin',
+  };
+}
+
 /** Verify current signed-in user exists in RLS-protected `public.admin_users`. */
-export async function verifyCurrentAdmin(): Promise<{ email: string; userId: string } | null> {
+export async function verifyCurrentAdmin(): Promise<AdminAuthUser | null> {
   if (!supabase) return null;
   const { data: userData, error: userErr } = await supabase.auth.getUser();
   if (userErr || !userData.user) return null;
 
-  const { data: adminRow, error: adminErr } = await supabase
+  let adminRow: Record<string, unknown> | null = null;
+  const extRes = await supabase
     .from('admin_users')
-    .select('user_id, email')
+    .select('user_id, email, admin_key, name, role_title, admin_role, telegram, is_active')
     .eq('user_id', userData.user.id)
     .maybeSingle();
 
-  if (adminErr || !adminRow) return null;
-  return {
-    userId: String(adminRow.user_id),
-    email: String(adminRow.email || userData.user.email || ''),
-  };
+  if (!extRes.error) {
+    adminRow = extRes.data as Record<string, unknown> | null;
+  } else {
+    const basicRes = await supabase
+      .from('admin_users')
+      .select('user_id, email')
+      .eq('user_id', userData.user.id)
+      .maybeSingle();
+    if (basicRes.error) return null;
+    adminRow = basicRes.data as Record<string, unknown> | null;
+  }
+
+  if (!adminRow) return null;
+  if (adminRow.is_active === false) return null;
+
+  const dirRes = await supabase.from('admin_directory').select('*');
+  const dirList = !dirRes.error && Array.isArray(dirRes.data)
+    ? dirRes.data.map(mapAdminDirectoryRow)
+    : DEFAULT_ADMIN_DIRECTORY;
+
+  return resolveAdminProfile(String(adminRow.user_id), userData.user.email || '', adminRow, dirList);
 }
 
-export async function signInAdmin(email: string, password: string): Promise<{ email: string; userId: string }> {
+export async function signInAdmin(email: string, password: string): Promise<AdminAuthUser> {
   if (!supabase) {
     throw new Error('Supabase backend is not configured yet.');
   }
@@ -621,7 +701,7 @@ export async function signInAdmin(email: string, password: string): Promise<{ em
   const verified = await verifyCurrentAdmin();
   if (!verified) {
     await supabase.auth.signOut();
-    throw new Error('Access denied. This account is not registered as an EZON admin.');
+    throw new Error('Access denied. This account is not registered as an active EZON admin.');
   }
   return verified;
 }
@@ -849,4 +929,776 @@ export async function saveSiteSection(
   if (error) {
     throw new Error('Unable to save page section. Run the latest supabase/schema.sql in Supabase SQL Editor.');
   }
+}
+
+function mapAdminDirectoryRow(row: Record<string, unknown>): AdminDirectoryEntry {
+  const role: AdminRole = row.admin_role === 'superadmin' ? 'superadmin' : 'admin';
+  const alertMode: SuperadminAlertMode = row.superadmin_alert_mode === 'daily' ? 'daily' : 'all';
+  return {
+    adminKey: String(row.admin_key || ''),
+    name: String(row.name || ''),
+    roleTitle: String(row.role_title || ''),
+    adminRole: role,
+    email: String(row.email || ''),
+    telegram: row.telegram ? String(row.telegram) : undefined,
+    specialties: Array.isArray(row.specialties) ? row.specialties.map(String).filter(Boolean) : [],
+    superadminAlertMode: alertMode,
+    isActive: row.is_active !== false,
+  };
+}
+
+function mapServiceRequestRow(row: Record<string, unknown>): ServiceRequestRecord {
+  const rawStatus = String(row.status || 'New');
+  const status: RequestStatus =
+    rawStatus === 'In Review' || rawStatus === 'Contacted' || rawStatus === 'Closed' ? rawStatus : 'New';
+  return {
+    id: String(row.id || ''),
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+    name: String(row.name || ''),
+    email: String(row.email || ''),
+    phone: row.phone ? String(row.phone) : undefined,
+    organization: row.organization ? String(row.organization) : undefined,
+    service: String(row.service || ''),
+    budget: row.budget ? String(row.budget) : undefined,
+    message: String(row.message || ''),
+    assignedAdmin: String(row.assigned_admin || 'ermias'),
+    ccAdmins: Array.isArray(row.cc_admins) ? row.cc_admins.map(String).filter(Boolean) : [],
+    status,
+    readByAdmin: Boolean(row.read_by_admin),
+    readBySuperadmin: Boolean(row.read_by_superadmin),
+    emailStatus: row.email_status ? String(row.email_status) : undefined,
+  };
+}
+
+const VALID_NOTIF_KINDS = new Set<NotificationKind>([
+  'new_request',
+  'request_assigned',
+  'request_status_changed',
+  'task_assigned',
+  'task_reassigned',
+  'task_status_changed',
+  'admin_linked',
+  'admin_unlinked',
+]);
+
+function mapNotificationRow(row: Record<string, unknown>): AdminNotificationRecord {
+  const rawRole = String(row.notification_role || 'assigned');
+  const notificationRole =
+    rawRole === 'cc' || rawRole === 'superadmin_copy' ? rawRole : 'assigned';
+  const rawType = String(row.notification_type || 'new_request') as NotificationKind;
+  const notificationType: NotificationKind = VALID_NOTIF_KINDS.has(rawType)
+    ? rawType
+    : row.task_id
+      ? 'task_assigned'
+      : 'new_request';
+  return {
+    id: String(row.id || ''),
+    requestId: row.request_id ? String(row.request_id) : undefined,
+    taskId: row.task_id ? String(row.task_id) : undefined,
+    recipientAdmin: String(row.recipient_admin || ''),
+    notificationRole,
+    notificationType,
+    title: String(row.title || ''),
+    preview: String(row.preview || ''),
+    isRead: Boolean(row.is_read),
+    readAt: row.read_at ? String(row.read_at) : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), ms);
+    Promise.resolve(promise).then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+export interface SubmitServiceRequestInput {
+  name: string;
+  email: string;
+  phone?: string;
+  organization?: string;
+  service: string;
+  budget?: string;
+  message: string;
+}
+
+export interface SubmitServiceRequestResult {
+  savedToDb: boolean;
+  requestId: string;
+  routing: RoutingDecision;
+  dbError?: string;
+}
+
+/**
+ * Save incoming Contact Us request into Postgres FIRST.
+ * Server-side BEFORE/AFTER INSERT triggers compute routing and create `admin_notifications`.
+ */
+export async function submitServiceRequest(
+  input: SubmitServiceRequestInput,
+): Promise<SubmitServiceRequestResult> {
+  const requestId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const routing = routeServiceRequest(input.service, input.message);
+
+  if (!supabase) {
+    return { savedToDb: false, requestId, routing, dbError: 'Backend not configured.' };
+  }
+
+  try {
+    const { error } = await withTimeout(
+      supabase.from('service_requests').insert({
+        id: requestId,
+        name: input.name.trim(),
+        email: input.email.trim(),
+        phone: input.phone?.trim() || null,
+        organization: input.organization?.trim() || null,
+        service: input.service.trim(),
+        budget: input.budget?.trim() || null,
+        message: input.message.trim(),
+        assigned_admin: routing.assignedAdmin,
+        cc_admins: routing.ccAdmins,
+      }),
+      6000,
+      'Database save timed out.',
+    );
+    if (error) {
+      return { savedToDb: false, requestId, routing, dbError: error.message };
+    }
+    return { savedToDb: true, requestId, routing };
+  } catch (err) {
+    return {
+      savedToDb: false,
+      requestId,
+      routing,
+      dbError: err instanceof Error ? err.message : 'Unable to reach database.',
+    };
+  }
+}
+
+export async function sendRequestEmailNotification(
+  requestId: string,
+): Promise<{ delivered: boolean; reason?: string }> {
+  if (!supabase) return { delivered: false, reason: 'Backend not configured.' };
+  try {
+    const { data, error } = await withTimeout(
+      supabase.functions.invoke('notify-request', {
+        body: {
+          action: 'new_request',
+          requestId,
+          portalBaseUrl: window.location.origin,
+        },
+      }),
+      4500,
+      'Email notification request timed out.',
+    );
+    if (error) {
+      return { delivered: false, reason: error.message };
+    }
+    if (data && typeof data === 'object' && (data as Record<string, unknown>).delivered === true) {
+      return { delivered: true };
+    }
+    const reason =
+      data && typeof data === 'object' && typeof (data as Record<string, unknown>).reason === 'string'
+        ? String((data as Record<string, unknown>).reason)
+        : 'Email provider not configured.';
+    return { delivered: false, reason };
+  } catch (err) {
+    return {
+      delivered: false,
+      reason: err instanceof Error ? err.message : 'Email notification skipped.',
+    };
+  }
+}
+
+function mapAdminTaskRow(row: Record<string, unknown>): AdminTaskRecord {
+  const rawPri = String(row.priority || 'Medium');
+  const priority: TaskPriority =
+    rawPri === 'Low'
+      ? 'Low'
+      : rawPri === 'High' || rawPri === 'Urgent'
+        ? 'High'
+        : 'Medium';
+  const rawSt = String(row.status || 'Pending');
+  const status: TaskStatus =
+    rawSt === 'In Progress' || rawSt === 'Completed' ? rawSt : 'Pending';
+  return {
+    id: String(row.id || ''),
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    assignedTo: String(row.assigned_to || 'ermias'),
+    assignedBy: String(row.assigned_by || 'ermias'),
+    relatedRequestId: row.related_request_id ? String(row.related_request_id) : undefined,
+    priority,
+    status,
+    dueDate: row.due_date ? String(row.due_date) : undefined,
+    isRead: Boolean(row.is_read),
+    readAt: row.read_at ? String(row.read_at) : undefined,
+    adminNotes: row.admin_notes ? String(row.admin_notes) : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export interface AdminRequestsBundle {
+  requests: ServiceRequestRecord[];
+  notifications: AdminNotificationRecord[];
+  tasks: AdminTaskRecord[];
+  directory: AdminDirectoryEntry[];
+  ready: boolean;
+  tasksReady: boolean;
+  errorMessage?: string;
+}
+
+export async function fetchAdminRequestsBundle(): Promise<AdminRequestsBundle> {
+  if (!supabase) {
+    return {
+      requests: [],
+      notifications: [],
+      tasks: [],
+      directory: DEFAULT_ADMIN_DIRECTORY,
+      ready: false,
+      tasksReady: false,
+      errorMessage: 'Supabase not configured.',
+    };
+  }
+
+  try {
+    const [reqRes, notifRes, taskRes, dirRes, usersRes] = await Promise.all([
+      supabase.from('service_requests').select('*').order('created_at', { ascending: false }),
+      supabase.from('admin_notifications').select('*').order('created_at', { ascending: false }),
+      supabase.from('admin_tasks').select('*').order('created_at', { ascending: false }),
+      supabase
+        .from('admin_directory')
+        .select('*')
+        .order('admin_role', { ascending: false })
+        .order('name', { ascending: true }),
+      supabase.from('admin_users').select('user_id, email, admin_key'),
+    ]);
+
+    if (reqRes.error) {
+      return {
+        requests: [],
+        notifications: [],
+        tasks: [],
+        directory: DEFAULT_ADMIN_DIRECTORY,
+        ready: false,
+        tasksReady: !taskRes.error,
+        errorMessage: reqRes.error.message,
+      };
+    }
+
+    const linkedByEmail = new Map<string, string>();
+    const linkedByKey = new Map<string, string>();
+    if (!usersRes.error && Array.isArray(usersRes.data)) {
+      usersRes.data.forEach((u) => {
+        const uid = String(u.user_id || '');
+        const em = String(u.email || '').toLowerCase();
+        const ak = typeof u.admin_key === 'string' ? u.admin_key : '';
+        if (uid && em) linkedByEmail.set(em, uid);
+        if (uid && ak) linkedByKey.set(ak, uid);
+      });
+    }
+
+    const baseDir =
+      !dirRes.error && Array.isArray(dirRes.data) && dirRes.data.length > 0
+        ? dirRes.data.map(mapAdminDirectoryRow)
+        : DEFAULT_ADMIN_DIRECTORY;
+
+    const directory = baseDir.map((d) => ({
+      ...d,
+      linkedUserId: linkedByKey.get(d.adminKey) || linkedByEmail.get(d.email.toLowerCase()),
+    }));
+
+    return {
+      requests: Array.isArray(reqRes.data) ? reqRes.data.map(mapServiceRequestRow) : [],
+      notifications:
+        !notifRes.error && Array.isArray(notifRes.data)
+          ? notifRes.data.map(mapNotificationRow)
+          : [],
+      tasks:
+        !taskRes.error && Array.isArray(taskRes.data)
+          ? taskRes.data.map(mapAdminTaskRow)
+          : [],
+      directory,
+      ready: true,
+      tasksReady: !taskRes.error,
+    };
+  } catch (err) {
+    return {
+      requests: [],
+      notifications: [],
+      tasks: [],
+      directory: DEFAULT_ADMIN_DIRECTORY,
+      ready: false,
+      tasksReady: false,
+      errorMessage: err instanceof Error ? err.message : 'Unable to fetch requests.',
+    };
+  }
+}
+
+export async function markRequestAsRead(
+  request: ServiceRequestRecord,
+  adminUser: AdminAuthUser,
+): Promise<void> {
+  if (!supabase) return;
+  const nowIso = new Date().toISOString();
+  const isAssigned = request.assignedAdmin === adminUser.adminKey;
+
+  const updates: Record<string, boolean> = {};
+  if (adminUser.isSuperadmin && !request.readBySuperadmin) {
+    updates.read_by_superadmin = true;
+  }
+  if (isAssigned && !request.readByAdmin) {
+    updates.read_by_admin = true;
+  }
+
+  const tasks: PromiseLike<unknown>[] = [];
+  if (Object.keys(updates).length > 0) {
+    tasks.push(supabase.from('service_requests').update(updates).eq('id', request.id));
+  }
+  tasks.push(
+    supabase
+      .from('admin_notifications')
+      .update({ is_read: true, read_at: nowIso })
+      .eq('request_id', request.id)
+      .eq('recipient_admin', adminUser.adminKey),
+  );
+  await Promise.all(tasks);
+}
+
+export async function setNotificationReadState(
+  notif: AdminNotificationRecord,
+  request: ServiceRequestRecord | undefined,
+  adminUser: AdminAuthUser,
+  nextRead: boolean,
+  task?: AdminTaskRecord,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const nowIso = nextRead ? new Date().toISOString() : null;
+  const { error } = await supabase
+    .from('admin_notifications')
+    .update({ is_read: nextRead, read_at: nowIso })
+    .eq('id', notif.id);
+  if (error) throw new Error('Unable to update notification read status.');
+
+  if (request) {
+    const reqUpdates: Record<string, boolean> = {};
+    if (notif.recipientAdmin === request.assignedAdmin && request.readByAdmin !== nextRead) {
+      reqUpdates.read_by_admin = nextRead;
+    }
+    if (adminUser.isSuperadmin && notif.recipientAdmin === adminUser.adminKey && request.readBySuperadmin !== nextRead) {
+      reqUpdates.read_by_superadmin = nextRead;
+    }
+    if (Object.keys(reqUpdates).length > 0) {
+      await supabase.from('service_requests').update(reqUpdates).eq('id', request.id);
+    }
+  }
+
+  if (task && notif.recipientAdmin === task.assignedTo && task.isRead !== nextRead) {
+    await supabase
+      .from('admin_tasks')
+      .update({ is_read: nextRead, read_at: nowIso })
+      .eq('id', task.id);
+  }
+}
+
+export async function markAllNotificationsRead(adminUser: AdminAuthUser): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const nowIso = new Date().toISOString();
+
+  if (adminUser.isSuperadmin) {
+    await Promise.all([
+      supabase.from('admin_notifications').update({ is_read: true, read_at: nowIso }).eq('is_read', false),
+      supabase.from('service_requests').update({ read_by_superadmin: true }).eq('read_by_superadmin', false),
+      supabase.from('admin_tasks').update({ is_read: true, read_at: nowIso }).eq('assigned_to', adminUser.adminKey).eq('is_read', false),
+    ]);
+    return;
+  }
+
+  await Promise.all([
+    supabase
+      .from('admin_notifications')
+      .update({ is_read: true, read_at: nowIso })
+      .eq('recipient_admin', adminUser.adminKey)
+      .eq('is_read', false),
+    supabase
+      .from('service_requests')
+      .update({ read_by_admin: true })
+      .eq('assigned_admin', adminUser.adminKey)
+      .eq('read_by_admin', false),
+    supabase
+      .from('admin_tasks')
+      .update({ is_read: true, read_at: nowIso })
+      .eq('assigned_to', adminUser.adminKey)
+      .eq('is_read', false),
+  ]);
+}
+
+async function invokeNotifyEmailSafe(
+  payload: Record<string, unknown>,
+): Promise<{ delivered: boolean; reason?: string }> {
+  if (!supabase) return { delivered: false, reason: 'Backend not configured.' };
+  try {
+    const { data, error } = await withTimeout(
+      supabase.functions.invoke('notify-request', { body: payload }),
+      4500,
+      'Email notification request timed out.',
+    );
+    if (error) return { delivered: false, reason: error.message };
+    if (data && typeof data === 'object' && (data as Record<string, unknown>).delivered === true) {
+      return { delivered: true };
+    }
+    const reason =
+      data && typeof data === 'object' && typeof (data as Record<string, unknown>).reason === 'string'
+        ? String((data as Record<string, unknown>).reason)
+        : 'Email provider not configured.';
+    return { delivered: false, reason };
+  } catch (err) {
+    return {
+      delivered: false,
+      reason: err instanceof Error ? err.message : 'Email notification skipped.',
+    };
+  }
+}
+
+export async function updateServiceRequestStatus(
+  requestId: string,
+  status: RequestStatus,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('service_requests').update({ status }).eq('id', requestId);
+  if (error) throw new Error('Unable to update request status.');
+}
+
+export async function assignServiceRequestAdmins(
+  request: ServiceRequestRecord,
+  nextPrimary: AdminKey,
+  nextCcAdmins: AdminKey[],
+): Promise<{ emailDelivered: boolean; emailReason?: string }> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanCc = [...new Set(nextCcAdmins)].filter((k) => k && k !== nextPrimary);
+  const primaryChanged = nextPrimary !== request.assignedAdmin;
+  const newlyAddedCc = cleanCc.filter((k) => !request.ccAdmins.includes(k));
+
+  const payload: Record<string, unknown> = {
+    assigned_admin: nextPrimary,
+    cc_admins: cleanCc,
+  };
+  if (primaryChanged) {
+    payload.read_by_admin = false;
+  }
+
+  const { error } = await supabase
+    .from('service_requests')
+    .update(payload)
+    .eq('id', request.id);
+  if (error) throw new Error('Only Superadmin can assign service requests.');
+
+  const notifyKeys = [
+    ...(primaryChanged ? [nextPrimary] : []),
+    ...newlyAddedCc,
+  ];
+  if (notifyKeys.length === 0) {
+    return { emailDelivered: false };
+  }
+  const emailRes = await invokeNotifyEmailSafe({
+    action: 'request_assigned',
+    requestId: request.id,
+    recipientKeys: notifyKeys,
+    portalBaseUrl: window.location.origin,
+  });
+  return { emailDelivered: emailRes.delivered, emailReason: emailRes.reason };
+}
+
+export async function reassignServiceRequest(
+  requestId: string,
+  nextAdminKey: AdminKey,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase
+    .from('service_requests')
+    .update({ assigned_admin: nextAdminKey, read_by_admin: false })
+    .eq('id', requestId);
+  if (error) throw new Error('Only Superadmin can reassign service requests.');
+}
+
+export async function deleteServiceRequest(requestId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('service_requests').delete().eq('id', requestId);
+  if (error) throw new Error('Unable to delete service request.');
+}
+
+export async function saveAdminTask(input: {
+  id?: string;
+  title: string;
+  description: string;
+  assignedTo: AdminKey;
+  previousAssignedTo?: AdminKey;
+  assignedBy: AdminKey;
+  relatedRequestId?: string;
+  priority: TaskPriority;
+  status?: TaskStatus;
+  dueDate?: string;
+}): Promise<{ taskId: string; reassigned: boolean; emailDelivered: boolean; emailReason?: string }> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const payload = {
+    title: input.title.trim(),
+    description: input.description.trim(),
+    assigned_to: input.assignedTo,
+    assigned_by: input.assignedBy,
+    related_request_id: input.relatedRequestId || null,
+    priority: input.priority,
+    status: input.status || 'Pending',
+    due_date: input.dueDate?.trim() || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (input.id) {
+    const reassigned = Boolean(input.previousAssignedTo && input.previousAssignedTo !== input.assignedTo);
+    const { error } = await supabase.from('admin_tasks').update(payload).eq('id', input.id);
+    if (error) throw new Error(`Unable to update task: ${error.message}`);
+    if (!reassigned) {
+      return { taskId: input.id, reassigned: false, emailDelivered: false };
+    }
+    const emailRes = await invokeNotifyEmailSafe({
+      action: 'task_reassigned',
+      taskId: input.id,
+      portalBaseUrl: window.location.origin,
+    });
+    return {
+      taskId: input.id,
+      reassigned: true,
+      emailDelivered: emailRes.delivered,
+      emailReason: emailRes.reason,
+    };
+  }
+
+  const taskId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+  const { error } = await supabase
+    .from('admin_tasks')
+    .insert({ id: taskId, ...payload, is_read: false });
+  if (error) throw new Error(`Unable to assign task: ${error.message}`);
+
+  const emailRes = await invokeNotifyEmailSafe({
+    action: 'task_assigned',
+    taskId,
+    portalBaseUrl: window.location.origin,
+  });
+  return {
+    taskId,
+    reassigned: false,
+    emailDelivered: emailRes.delivered,
+    emailReason: emailRes.reason,
+  };
+}
+
+export async function reassignAdminTask(
+  task: AdminTaskRecord,
+  nextAdminKey: AdminKey,
+): Promise<{ reassigned: boolean; emailDelivered: boolean; emailReason?: string }> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  if (task.assignedTo === nextAdminKey) {
+    return { reassigned: false, emailDelivered: false };
+  }
+  const { error } = await supabase
+    .from('admin_tasks')
+    .update({
+      assigned_to: nextAdminKey,
+      is_read: false,
+      read_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', task.id);
+  if (error) throw new Error(`Unable to reassign task: ${error.message}`);
+
+  const emailRes = await invokeNotifyEmailSafe({
+    action: 'task_reassigned',
+    taskId: task.id,
+    portalBaseUrl: window.location.origin,
+  });
+  return { reassigned: true, emailDelivered: emailRes.delivered, emailReason: emailRes.reason };
+}
+
+export async function updateAdminTaskProgress(
+  taskId: string,
+  updates: { status?: TaskStatus; isRead?: boolean; adminNotes?: string },
+  assignedToKey?: AdminKey,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, unknown> = {
+    updated_at: nowIso,
+  };
+  if (updates.status !== undefined) payload.status = updates.status;
+  if (updates.adminNotes !== undefined) payload.admin_notes = updates.adminNotes;
+  if (updates.isRead !== undefined) {
+    payload.is_read = updates.isRead;
+    payload.read_at = updates.isRead ? nowIso : null;
+  }
+
+  const { error } = await supabase.from('admin_tasks').update(payload).eq('id', taskId);
+  if (error) throw new Error('Unable to update task.');
+
+  if (updates.isRead !== undefined && assignedToKey) {
+    await supabase
+      .from('admin_notifications')
+      .update({ is_read: updates.isRead, read_at: updates.isRead ? nowIso : null })
+      .eq('task_id', taskId)
+      .eq('recipient_admin', assignedToKey);
+  }
+}
+
+export async function deleteAdminTask(taskId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('admin_tasks').delete().eq('id', taskId);
+  if (error) throw new Error('Unable to delete task.');
+}
+
+export async function saveAdminDirectoryEntry(entry: AdminDirectoryEntry): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanKey = entry.adminKey
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  if (cleanKey.length < 2) {
+    throw new Error('Admin key must be at least 2 lowercase letters or numbers.');
+  }
+  const cleanEmail = entry.email.trim().toLowerCase();
+  const payload = {
+    admin_key: cleanKey,
+    name: entry.name.trim(),
+    role_title: entry.roleTitle.trim(),
+    admin_role: entry.adminRole,
+    email: cleanEmail,
+    telegram: entry.telegram?.trim() || null,
+    specialties: entry.specialties,
+    superadmin_alert_mode: entry.superadminAlertMode || 'all',
+    is_active: entry.isActive,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { error } = await supabase
+    .from('admin_directory')
+    .upsert(payload, { onConflict: 'admin_key' });
+  if (error) throw new Error(`Unable to save admin profile: ${error.message}`);
+
+  if (entry.linkedUserId) {
+    await supabase
+      .from('admin_users')
+      .update({
+        admin_key: cleanKey,
+        name: entry.name.trim(),
+        role_title: entry.roleTitle.trim(),
+        admin_role: entry.adminRole,
+        email: cleanEmail,
+        telegram: entry.telegram?.trim() || null,
+        specialties: entry.specialties,
+        is_active: entry.isActive,
+      })
+      .eq('user_id', entry.linkedUserId);
+  }
+}
+
+export async function linkAdminAuthUser(
+  userId: string,
+  entry: AdminDirectoryEntry,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanUid = userId.trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanUid)) {
+    throw new Error('Enter a valid Supabase Auth User UUID.');
+  }
+  const { error } = await supabase.from('admin_users').upsert(
+    {
+      user_id: cleanUid,
+      email: entry.email.trim().toLowerCase(),
+      admin_key: entry.adminKey,
+      name: entry.name.trim(),
+      role_title: entry.roleTitle.trim(),
+      admin_role: entry.adminRole,
+      telegram: entry.telegram?.trim() || null,
+      specialties: entry.specialties,
+      is_active: entry.isActive,
+    },
+    { onConflict: 'user_id' },
+  );
+  if (error) throw new Error(`Unable to link Auth account: ${error.message}`);
+}
+
+export async function unlinkAdminAuthUser(userId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('admin_users').delete().eq('user_id', userId);
+  if (error) throw new Error('Unable to unlink admin Auth account.');
+}
+
+export async function updateSuperadminAlertMode(mode: SuperadminAlertMode): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase
+    .from('admin_directory')
+    .update({ superadmin_alert_mode: mode, updated_at: new Date().toISOString() })
+    .eq('admin_role', 'superadmin');
+  if (error) throw new Error('Unable to update Superadmin alert preference.');
+}
+
+export async function triggerDailySummaryEmail(): Promise<{ delivered: boolean; count?: number; reason?: string }> {
+  if (!supabase) return { delivered: false, reason: 'Backend not configured.' };
+  try {
+    const { data, error } = await supabase.functions.invoke('notify-request', {
+      body: { action: 'daily_summary', portalBaseUrl: window.location.origin },
+    });
+    if (error) return { delivered: false, reason: error.message };
+    const rec = (data || {}) as Record<string, unknown>;
+    return {
+      delivered: Boolean(rec.delivered),
+      count: typeof rec.count === 'number' ? rec.count : undefined,
+      reason: typeof rec.error === 'string' ? rec.error : typeof rec.reason === 'string' ? rec.reason : undefined,
+    };
+  } catch (err) {
+    return { delivered: false, reason: err instanceof Error ? err.message : 'Unable to run daily summary.' };
+  }
+}
+
+/** Subscribe to real-time INSERT/UPDATE/DELETE changes on requests & notifications (respects RLS). */
+export function subscribeToAdminRequests(onChange: () => void): () => void {
+  if (!supabase) return () => {};
+  const client = supabase;
+  const channel = client
+    .channel(`ezon-admin-requests-${Date.now()}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'service_requests' },
+      () => onChange(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'admin_notifications' },
+      () => onChange(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'admin_tasks' },
+      () => onChange(),
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
 }

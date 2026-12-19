@@ -1,11 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   DEFAULT_ABOUT_CMS,
+  DEFAULT_ADMIN_DIRECTORY,
   DEFAULT_CONTACT_CMS,
   DEFAULT_HOME_CMS,
   DEFAULT_PROCESS_CMS,
   SERVICE_SCOPES,
   type AboutCms,
+  type AdminNotificationRecord,
   type ContactCms,
   type ContactSettings,
   type EngagementModel,
@@ -17,11 +19,19 @@ import {
   type ProcessStepItem,
   type ProjectIconKind,
   type ProjectItem,
+  type RequestStatus,
   type ServiceBundle,
   type ServiceItem,
+  type TaskPriority,
+  type TaskStatus,
   type TeamMember,
-  type TitleDescItem,
 } from '../data/siteData';
+import {
+  findAdminEntry,
+  formatRequestTimestamp,
+  notificationTypeMeta,
+  shortMessagePreview,
+} from '../lib/requestRouting';
 import {
   deleteBundle,
   deleteEngagementModel,
@@ -30,7 +40,9 @@ import {
   deleteService,
   deleteServiceFaq,
   deleteTeamMember,
+  fetchAdminRequestsBundle,
   isSupabaseConfigured,
+  markAllNotificationsRead,
   sanitizeExternalUrl,
   sanitizeMediaUrl,
   saveBundle,
@@ -42,21 +54,98 @@ import {
   saveServiceFaq,
   saveSiteSection,
   saveTeamMember,
+  setNotificationReadState,
   signInAdmin,
   signOutAdmin,
+  subscribeToAdminRequests,
   uploadAdminMedia,
+  type AdminAuthUser,
+  type AdminRequestsBundle,
 } from '../lib/supabase';
+import AdminRequestsPanel from './AdminRequestsPanel';
+import AdminTasksPanel from './AdminTasksPanel';
+import AdminTeamRoutingPanel from './AdminTeamRoutingPanel';
 
-type AdminTab = 'projects' | 'services' | 'insights' | 'team' | 'home' | 'about' | 'process' | 'contact';
+type AdminSection = 'overview' | 'inbox' | 'tasks' | 'cms' | 'routing' | 'account';
+type CmsTab = 'projects' | 'services' | 'insights' | 'team' | 'home' | 'about' | 'process' | 'contact';
+type DrawerTab = 'all' | 'unread' | 'requests' | 'tasks';
 type ServiceSubTab = 'catalog' | 'bundles' | 'models' | 'faq';
 type HomeSubTab = 'hero' | 'about' | 'why' | 'mini';
 type AboutSubTab = 'hero' | 'mv' | 'values';
 type ProcessSubTab = 'steps' | 'inputs' | 'standards' | 'copy';
 type ContactSubTab = 'details' | 'next' | 'faq';
 
+const CMS_TABS: CmsTab[] = ['projects', 'services', 'insights', 'team', 'home', 'about', 'process', 'contact'];
+
+function SidebarIcon({ kind }: { kind: AdminSection }) {
+  const props = {
+    width: 18,
+    height: 18,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  switch (kind) {
+    case 'overview':
+      return (
+        <svg {...props}>
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+      );
+    case 'inbox':
+      return (
+        <svg {...props}>
+          <path d="M4 6h16v12H4z" />
+          <path d="M4 7l8 6 8-6" />
+        </svg>
+      );
+    case 'tasks':
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" />
+          <path d="M8 12l2.8 2.8L16.5 9" />
+        </svg>
+      );
+    case 'cms':
+      return (
+        <svg {...props}>
+          <path d="M12 3l9 4.5-9 4.5-9-4.5L12 3z" />
+          <path d="M3 12l9 4.5 9-4.5" />
+          <path d="M3 16.5L12 21l9-4.5" />
+        </svg>
+      );
+    case 'routing':
+      return (
+        <svg {...props}>
+          <circle cx="9" cy="8" r="3" />
+          <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+          <circle cx="17" cy="9.5" r="2.2" />
+          <path d="M16 19a4 4 0 0 1 4.5-3.2" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+        </svg>
+      );
+  }
+}
+
 interface AdminPortalProps {
-  adminUser: { email: string; userId: string } | null;
-  onAdminAuthChange: (user: { email: string; userId: string } | null) => void;
+  adminUser: AdminAuthUser | null;
+  onAdminAuthChange: (user: AdminAuthUser | null) => void;
+  initialTab?: string;
+  initialRequestId?: string;
+  initialTaskId?: string;
   projects: ProjectItem[];
   services: ServiceItem[];
   bundles: ServiceBundle[];
@@ -352,6 +441,9 @@ function TitleDescCmsEditor({
 export default function AdminPortal({
   adminUser,
   onAdminAuthChange,
+  initialTab,
+  initialRequestId,
+  initialTaskId,
   projects,
   services,
   bundles,
@@ -368,7 +460,39 @@ export default function AdminPortal({
   fromBackend,
   onReloadContent,
 }: AdminPortalProps) {
-  const [tab, setTab] = useState<AdminTab>('projects');
+  const [section, setSection] = useState<AdminSection>(() => {
+    if (initialRequestId) return 'inbox';
+    if (initialTaskId) return 'tasks';
+    if (!initialTab) return 'overview';
+    if (initialTab === 'requests' || initialTab === 'inbox') return 'inbox';
+    if (initialTab === 'tasks') return 'tasks';
+    if (initialTab === 'account') return 'account';
+    if (adminUser?.isSuperadmin && (initialTab === 'cms' || CMS_TABS.includes(initialTab as CmsTab))) {
+      return 'cms';
+    }
+    if (adminUser?.isSuperadmin && (initialTab === 'routing' || initialTab === 'admins')) {
+      return 'routing';
+    }
+    return 'overview';
+  });
+  const [cmsTab, setCmsTab] = useState<CmsTab>(() =>
+    initialTab && CMS_TABS.includes(initialTab as CmsTab) ? (initialTab as CmsTab) : 'projects',
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('all');
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(initialRequestId || null);
+  const [prefillTaskRequestId, setPrefillTaskRequestId] = useState<string | null>(null);
+  const [highlightTaskId, setHighlightTaskId] = useState<string | null>(initialTaskId || null);
+  const [requestsBundle, setRequestsBundle] = useState<AdminRequestsBundle>({
+    requests: [],
+    notifications: [],
+    tasks: [],
+    directory: DEFAULT_ADMIN_DIRECTORY,
+    ready: true,
+    tasksReady: true,
+  });
   const [svcSubTab, setSvcSubTab] = useState<ServiceSubTab>('catalog');
   const [homeSubTab, setHomeSubTab] = useState<HomeSubTab>('hero');
   const [aboutSubTab, setAboutSubTab] = useState<AboutSubTab>('hero');
@@ -533,6 +657,192 @@ export default function AdminPortal({
     setContactCmsForm(contactCms);
   }, [contactCms]);
 
+  useEffect(() => {
+    const isSuper = Boolean(adminUser?.isSuperadmin);
+    if (initialRequestId) {
+      setSection('inbox');
+      setSelectedRequestId(initialRequestId);
+    } else if (initialTaskId) {
+      setSection('tasks');
+      setHighlightTaskId(initialTaskId);
+    } else if (initialTab) {
+      if (initialTab === 'requests' || initialTab === 'inbox') {
+        setSection('inbox');
+      } else if (initialTab === 'tasks') {
+        setSection('tasks');
+      } else if (initialTab === 'account') {
+        setSection('account');
+      } else if (isSuper && (initialTab === 'cms' || CMS_TABS.includes(initialTab as CmsTab))) {
+        setSection('cms');
+        if (CMS_TABS.includes(initialTab as CmsTab)) {
+          setCmsTab(initialTab as CmsTab);
+        }
+      } else if (isSuper && (initialTab === 'routing' || initialTab === 'admins')) {
+        setSection('routing');
+      } else if (!isSuper && (initialTab === 'cms' || initialTab === 'routing' || initialTab === 'admins' || CMS_TABS.includes(initialTab as CmsTab))) {
+        setSection('overview');
+      }
+    }
+    if (!isSuper && (section === 'cms' || section === 'routing')) {
+      setSection('overview');
+    }
+  }, [initialTab, initialRequestId, initialTaskId, adminUser?.isSuperadmin]);
+
+  const refreshRequests = useCallback(async () => {
+    if (!adminUser) return;
+    const data = await fetchAdminRequestsBundle();
+    setRequestsBundle(data);
+  }, [adminUser]);
+
+  useEffect(() => {
+    if (!adminUser) return;
+    void refreshRequests();
+    const unsubscribe = subscribeToAdminRequests(() => {
+      void refreshRequests();
+    });
+    const timer = window.setInterval(() => {
+      void refreshRequests();
+    }, 20000);
+    const onWindowFocus = () => {
+      void refreshRequests();
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [adminUser, refreshRequests]);
+
+  const scopedRequests = useMemo(() => {
+    if (!adminUser) return [];
+    return adminUser.isSuperadmin
+      ? requestsBundle.requests
+      : requestsBundle.requests.filter(
+          (r) =>
+            r.assignedAdmin === adminUser.adminKey ||
+            r.ccAdmins.includes(adminUser.adminKey),
+        );
+  }, [adminUser, requestsBundle.requests]);
+
+  const scopedTasks = useMemo(() => {
+    if (!adminUser) return [];
+    return adminUser.isSuperadmin
+      ? requestsBundle.tasks
+      : requestsBundle.tasks.filter((t) => t.assignedTo === adminUser.adminKey);
+  }, [adminUser, requestsBundle.tasks]);
+
+  const unreadCount = useMemo(() => {
+    if (!adminUser) return 0;
+    if (adminUser.isSuperadmin) {
+      return scopedRequests.filter((r) => !r.readBySuperadmin).length;
+    }
+    const notifMap = new Map(
+      requestsBundle.notifications
+        .filter((n) => n.requestId && n.recipientAdmin === adminUser.adminKey)
+        .map((n) => [n.requestId, n]),
+    );
+    return scopedRequests.filter((r) => {
+      const n = notifMap.get(r.id);
+      return n ? !n.isRead : !r.readByAdmin;
+    }).length;
+  }, [adminUser, scopedRequests, requestsBundle.notifications]);
+
+  const newRequestsCount = useMemo(
+    () => scopedRequests.filter((r) => r.status === 'New').length,
+    [scopedRequests],
+  );
+  const inReviewOrContactedCount = useMemo(
+    () =>
+      scopedRequests.filter(
+        (r) => r.status === 'In Review' || r.status === 'Contacted',
+      ).length,
+    [scopedRequests],
+  );
+
+  const unreadTasksCount = useMemo(() => {
+    if (!adminUser) return 0;
+    return scopedTasks.filter((t) => !t.isRead && t.assignedTo === adminUser.adminKey).length;
+  }, [adminUser, scopedTasks]);
+
+  const visibleNotifications = useMemo(() => {
+    if (!adminUser) return [];
+    const list = adminUser.isSuperadmin
+      ? requestsBundle.notifications
+      : requestsBundle.notifications.filter((n) => n.recipientAdmin === adminUser.adminKey);
+    return [...list].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }, [adminUser, requestsBundle.notifications]);
+
+  const bellUnreadCount = useMemo(() => {
+    if (!adminUser) return 0;
+    if (visibleNotifications.length > 0) {
+      return visibleNotifications.filter((n) => !n.isRead).length;
+    }
+    return unreadCount + unreadTasksCount;
+  }, [adminUser, visibleNotifications, unreadCount, unreadTasksCount]);
+
+  const drawerNotifications = useMemo(() => {
+    return visibleNotifications.filter((n) => {
+      if (drawerTab === 'unread') return !n.isRead;
+      if (drawerTab === 'requests') {
+        return notificationTypeMeta(n.notificationType).category === 'request';
+      }
+      if (drawerTab === 'tasks') {
+        return notificationTypeMeta(n.notificationType).category === 'task';
+      }
+      return true;
+    });
+  }, [visibleNotifications, drawerTab]);
+
+  useEffect(() => {
+    if (!drawerOpen && !mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen, mobileNavOpen]);
+
+  const handleOpenNotification = async (notif: AdminNotificationRecord) => {
+    if (!adminUser) return;
+    setDrawerOpen(false);
+    const linkedReq = notif.requestId
+      ? requestsBundle.requests.find((r) => r.id === notif.requestId)
+      : undefined;
+    const linkedTask = notif.taskId
+      ? requestsBundle.tasks.find((t) => t.id === notif.taskId)
+      : undefined;
+    if (!notif.isRead) {
+      await setNotificationReadState(notif, linkedReq, adminUser, true, linkedTask);
+      await refreshRequests();
+    }
+    if (notif.taskId) {
+      setHighlightTaskId(notif.taskId);
+      setSection('tasks');
+      setStatus(null);
+    } else if (notif.requestId) {
+      setSelectedRequestId(notif.requestId);
+      setSection('inbox');
+      setStatus(null);
+    }
+  };
+
+  const navigateSection = (next: AdminSection) => {
+    if (!adminUser?.isSuperadmin && (next === 'cms' || next === 'routing')) {
+      setSection('overview');
+      return;
+    }
+    setSection(next);
+    setMobileNavOpen(false);
+    setStatus(null);
+    setConfirmDeleteKey(null);
+  };
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError('');
@@ -665,15 +975,90 @@ export default function AdminPortal({
     );
   }
 
+  const effectiveSection: AdminSection =
+    !adminUser.isSuperadmin && (section === 'cms' || section === 'routing')
+      ? 'overview'
+      : section;
+
+  const sidebarItems: Array<{ key: AdminSection; label: string; badge?: number }> = [
+    { key: 'overview', label: 'Dashboard / Overview' },
+    { key: 'inbox', label: 'Inbox & Notifications', badge: unreadCount },
+    { key: 'tasks', label: 'Tasks', badge: unreadTasksCount },
+    ...(adminUser.isSuperadmin
+      ? [
+          { key: 'cms' as AdminSection, label: 'Website CMS' },
+          { key: 'routing' as AdminSection, label: 'Team & Routing' },
+        ]
+      : []),
+    { key: 'account', label: 'Account / Sign Out' },
+  ];
+
+  const sectionHeading: Record<AdminSection, string> = {
+    overview: 'Dashboard Overview',
+    inbox: 'Inbox & Notifications',
+    tasks: 'Tasks',
+    cms: 'Website CMS',
+    routing: 'Team & Routing',
+    account: 'Account & Security',
+  };
+
+  const REQ_STATUS_BADGE: Record<RequestStatus, string> = {
+    New: 'req-status is-new',
+    'In Review': 'req-status is-review',
+    Contacted: 'req-status is-contacted',
+    Closed: 'req-status is-closed',
+  };
+  const TASK_PRI_BADGE: Record<TaskPriority, string> = {
+    Low: 'task-pri is-low',
+    Medium: 'task-pri is-normal',
+    High: 'task-pri is-high',
+  };
+  const TASK_ST_BADGE: Record<TaskStatus, string> = {
+    Pending: 'req-status is-new',
+    'In Progress': 'req-status is-review',
+    Completed: 'req-status is-contacted',
+  };
+
   return (
-    <div className="page">
-      <div className="pg">
+    <div className="page admin-workspace">
+      <div className="pg admin-banner">
         <div className="wrap admin-head">
-          <div>
-            <h1>EZON Admin Portal</h1>
-            <p>Signed in as {maskEmail(adminUser.email)}</p>
+          <div className="admin-head-title">
+            <button
+              type="button"
+              className="admin-mobile-toggle"
+              aria-label="Open admin navigation menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div>
+              <h1>{sectionHeading[effectiveSection]}</h1>
+              <p>
+                Signed in as <strong>{adminUser.name}</strong> ({adminUser.isSuperadmin ? 'Superadmin' : adminUser.roleTitle}) &middot;{' '}
+                {maskEmail(adminUser.email)}
+              </p>
+            </div>
           </div>
-          <div className="row">
+
+          <div className="row" style={{ alignItems: 'center' }}>
+            <button
+              type="button"
+              className={bellUnreadCount > 0 ? 'admin-bell-btn has-unread' : 'admin-bell-btn'}
+              aria-expanded={drawerOpen}
+              aria-haspopup="dialog"
+              onClick={() => setDrawerOpen(true)}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+              </svg>
+              <span>Notifications</span>
+              {bellUnreadCount > 0 && <span className="admin-bell-badge">{bellUnreadCount}</span>}
+            </button>
             <a className="btn o sm admin-head-btn" href="#home">View Live Site</a>
             <button type="button" className="btn sm" onClick={handleLogout}>
               Sign Out
@@ -682,9 +1067,81 @@ export default function AdminPortal({
         </div>
       </div>
 
-      <section className="sec">
-        <div className="wrap">
-          {!fromBackend && (
+      {mobileNavOpen && (
+        <div
+          className="admin-sidebar-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <div className={sidebarCollapsed ? 'admin-shell is-collapsed' : 'admin-shell'}>
+        <aside
+          className={mobileNavOpen ? 'admin-sidebar is-mobile-open' : 'admin-sidebar'}
+          aria-label="Admin navigation sidebar"
+        >
+          <div className="admin-side-top">
+            {!sidebarCollapsed && <span className="admin-side-brand">EZON Portal</span>}
+            <button
+              type="button"
+              className="admin-collapse-btn"
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setSidebarCollapsed((c) => !c)}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {sidebarCollapsed ? <path d="M9 18l6-6-6-6" /> : <path d="M15 18l-6-6 6-6" />}
+              </svg>
+            </button>
+          </div>
+
+          <nav className="admin-side-nav">
+            {sidebarItems.map((item) => {
+              const active = effectiveSection === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={active ? 'admin-side-link is-active' : 'admin-side-link'}
+                  title={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => navigateSection(item.key)}
+                >
+                  <SidebarIcon kind={item.key} />
+                  {!sidebarCollapsed && <span className="admin-side-text">{item.label}</span>}
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span className="admin-side-badge">{item.badge}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="admin-side-foot">
+            {!sidebarCollapsed && (
+              <div className="admin-side-user">
+                <strong>{adminUser.name}</strong>
+                <span>{adminUser.isSuperadmin ? 'Superadmin' : adminUser.roleTitle}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              className="admin-side-signout"
+              title="Sign Out"
+              onClick={handleLogout}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <path d="M16 17l5-5-5-5" />
+                <path d="M21 12H9" />
+              </svg>
+              {!sidebarCollapsed && <span>Sign Out</span>}
+            </button>
+          </div>
+        </aside>
+
+        <div className="admin-main">
+          {adminUser.isSuperadmin && !fromBackend && effectiveSection === 'cms' && (
             <div className="notice-strip" role="note">
               <p>
                 <strong>Database not seeded yet:</strong> Currently showing bundled defaults. Run{' '}
@@ -705,7 +1162,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {!siteContentReady && (
+          {adminUser.isSuperadmin && !siteContentReady && effectiveSection === 'cms' && (
             <div className="notice-strip" role="note">
               <p>
                 <strong>CMS Page Blocks Pending Setup:</strong> To save edits for Home Page, About Page, Process Page, and Contact FAQ in Postgres, run the latest{' '}
@@ -714,37 +1171,261 @@ export default function AdminPortal({
             </div>
           )}
 
-          <div className="filters" role="tablist" aria-label="Admin content sections">
-            {(
-              [
-                ['projects', `Projects (${projects.length})`],
-                ['services', `Services (${services.length})`],
-                ['insights', `Insights (${insights.length})`],
-                ['team', `Team (${team.length})`],
-                ['home', 'Home Page'],
-                ['about', 'About Page'],
-                ['process', `Process (${processCms.steps.length})`],
-                ['contact', 'Contact & FAQ'],
-              ] as [AdminTab, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                aria-pressed={tab === key}
-                onClick={() => {
-                  setTab(key);
-                  setStatus(null);
-                  setConfirmDeleteKey(null);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {effectiveSection === 'overview' && (
+            <div style={{ display: 'grid', gap: 24 }}>
+              <div className={adminUser.isSuperadmin ? 'req-stats' : 'req-stats is-three'}>
+                <div className="req-stat-card is-accent">
+                  <span className="req-stat-num">{unreadCount}</span>
+                  <span className="req-stat-label">Unread Alerts</span>
+                </div>
+                <div className="req-stat-card">
+                  <span className="req-stat-num">{newRequestsCount}</span>
+                  <span className="req-stat-label">New Requests</span>
+                </div>
+                <div className="req-stat-card">
+                  <span className="req-stat-num">{inReviewOrContactedCount}</span>
+                  <span className="req-stat-label">In Review / Contacted</span>
+                </div>
+                {adminUser.isSuperadmin && (
+                  <div className="req-stat-card">
+                    <span className="req-stat-num">{requestsBundle.requests.length}</span>
+                    <span className="req-stat-label">All Team Requests</span>
+                  </div>
+                )}
+              </div>
 
-          {tab === 'projects' && (
+              <div className="admin-grid">
+                <div className="card">
+                  <div className="admin-item-head" style={{ marginBottom: 14 }}>
+                    <div>
+                      <h3 style={{ marginBottom: 2 }}>Recent Service Requests</h3>
+                      <p style={{ fontSize: '.86rem' }}>
+                        {adminUser.isSuperadmin ? 'Latest inquiries across all EZON services' : 'Latest client requests routed to you'}
+                      </p>
+                    </div>
+                    <button type="button" className="btn o sm" onClick={() => navigateSection('inbox')}>
+                      Open Inbox &rarr;
+                    </button>
+                  </div>
+                  {scopedRequests.length === 0 ? (
+                    <p style={{ fontSize: '.9rem' }}>No routed service requests yet.</p>
+                  ) : (
+                    <div className="ov-list">
+                      {scopedRequests.slice(0, 5).map((r) => {
+                        const lead = findAdminEntry(r.assignedAdmin, requestsBundle.directory);
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className="ov-item"
+                            onClick={() => {
+                              setSelectedRequestId(r.id);
+                              navigateSection('inbox');
+                            }}
+                          >
+                            <div className="ov-item-top">
+                              <strong>{r.name}</strong>
+                              <span className={REQ_STATUS_BADGE[r.status]}>{r.status}</span>
+                            </div>
+                            <span className="ov-item-sub">
+                              {r.service} &middot; Assigned: {lead.name}
+                            </span>
+                            <span className="ov-item-prev">{shortMessagePreview(r.message, 90)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="card">
+                  <div className="admin-item-head" style={{ marginBottom: 14 }}>
+                    <div>
+                      <h3 style={{ marginBottom: 2 }}>
+                        {adminUser.isSuperadmin ? 'Team Task Board' : 'Your Assigned Tasks'}
+                      </h3>
+                      <p style={{ fontSize: '.86rem' }}>
+                        {unreadTasksCount > 0 ? `${unreadTasksCount} unread task update(s)` : 'Track Pending, In Progress, and Completed work'}
+                      </p>
+                    </div>
+                    <button type="button" className="btn o sm" onClick={() => navigateSection('tasks')}>
+                      Open Tasks &rarr;
+                    </button>
+                  </div>
+                  {scopedTasks.length === 0 ? (
+                    <p style={{ fontSize: '.9rem' }}>No tasks assigned yet.</p>
+                  ) : (
+                    <div className="ov-list">
+                      {scopedTasks.slice(0, 5).map((t) => {
+                        const assignee = findAdminEntry(t.assignedTo, requestsBundle.directory);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="ov-item"
+                            onClick={() => {
+                              setHighlightTaskId(t.id);
+                              navigateSection('tasks');
+                            }}
+                          >
+                            <div className="ov-item-top">
+                              <strong>{t.title}</strong>
+                              <span className={TASK_ST_BADGE[t.status]}>{t.status}</span>
+                            </div>
+                            <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                              <span className={TASK_PRI_BADGE[t.priority]}>{t.priority}</span>
+                              <span className="pill req-admin-pill" style={{ margin: 0 }}>
+                                {assignee.name}
+                              </span>
+                              {t.dueDate && (
+                                <span className="pill req-cc-pill" style={{ margin: 0 }}>
+                                  Due {t.dueDate}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {adminUser.isSuperadmin && (
+                <div className="card">
+                  <h3>Superadmin Quick Actions</h3>
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button type="button" className="btn sm" onClick={() => navigateSection('tasks')}>
+                      + Create / Assign Task
+                    </button>
+                    <button type="button" className="btn o sm" onClick={() => navigateSection('cms')}>
+                      Edit Website CMS
+                    </button>
+                    <button type="button" className="btn o sm" onClick={() => navigateSection('routing')}>
+                      Manage Admins &amp; Routing
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {effectiveSection === 'inbox' && (
+            <AdminRequestsPanel
+              adminUser={adminUser}
+              bundle={requestsBundle}
+              telegramUrl={contact.telegramUrl}
+              selectedRequestId={selectedRequestId}
+              onSelectRequestId={setSelectedRequestId}
+              onCreateTaskFromRequest={(reqId) => {
+                setPrefillTaskRequestId(reqId);
+                setSection('tasks');
+                setStatus(null);
+              }}
+              onOpenTask={(taskId) => {
+                setHighlightTaskId(taskId);
+                setSection('tasks');
+                setStatus(null);
+              }}
+              onRefresh={refreshRequests}
+              onStatusBanner={setStatus}
+            />
+          )}
+
+          {effectiveSection === 'tasks' && (
+            <AdminTasksPanel
+              adminUser={adminUser}
+              bundle={requestsBundle}
+              prefillRequestId={prefillTaskRequestId}
+              highlightTaskId={highlightTaskId}
+              onClearPrefillRequest={() => setPrefillTaskRequestId(null)}
+              onOpenLinkedRequest={(reqId) => {
+                setSelectedRequestId(reqId);
+                setSection('inbox');
+                setStatus(null);
+              }}
+              onRefresh={refreshRequests}
+              onStatusBanner={setStatus}
+            />
+          )}
+
+          {effectiveSection === 'routing' && adminUser.isSuperadmin && (
+            <AdminTeamRoutingPanel
+              adminUser={adminUser}
+              bundle={requestsBundle}
+              onRefresh={refreshRequests}
+              onStatusBanner={setStatus}
+            />
+          )}
+
+          {effectiveSection === 'account' && (
+            <div className="card" style={{ maxWidth: 640 }}>
+              <h3>Signed-In Account &amp; Permissions</h3>
+              <p style={{ marginTop: 6, fontSize: '.9rem' }}>
+                Your portal access is strictly enforced via Supabase Auth and PostgreSQL Row-Level Security.
+              </p>
+              <div className="req-detail-grid" style={{ marginTop: 16 }}>
+                <div>
+                  <span className="ct-row-label">Name</span>
+                  <div className="req-detail-val">{adminUser.name}</div>
+                </div>
+                <div>
+                  <span className="ct-row-label">Permission Role</span>
+                  <div className="req-detail-val">
+                    {adminUser.isSuperadmin ? 'Superadmin (Full Access)' : 'Admin (Scoped to Assigned Items)'}
+                  </div>
+                </div>
+                <div>
+                  <span className="ct-row-label">Email</span>
+                  <div className="req-detail-val">{adminUser.email}</div>
+                </div>
+                <div>
+                  <span className="ct-row-label">Role Title</span>
+                  <div className="req-detail-val">{adminUser.roleTitle}</div>
+                </div>
+              </div>
+              <div className="row" style={{ marginTop: 16 }}>
+                <button type="button" className="btn sm" onClick={handleLogout}>
+                  Sign Out
+                </button>
+                <a className="btn o sm" href="#home">Return to Public Website</a>
+              </div>
+            </div>
+          )}
+
+          {effectiveSection === 'cms' && adminUser.isSuperadmin && (
+            <>
+              <div className="filters" role="tablist" aria-label="Website CMS sections">
+                {(
+                  [
+                    ['projects', `Projects (${projects.length})`],
+                    ['services', `Services (${services.length})`],
+                    ['insights', `Insights (${insights.length})`],
+                    ['team', `Team (${team.length})`],
+                    ['home', 'Home Page'],
+                    ['about', 'About Page'],
+                    ['process', `Process (${processCms.steps.length})`],
+                    ['contact', 'Contact & FAQ'],
+                  ] as [CmsTab, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={cmsTab === key}
+                    aria-pressed={cmsTab === key}
+                    onClick={() => {
+                      setCmsTab(key);
+                      setStatus(null);
+                      setConfirmDeleteKey(null);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {cmsTab === 'projects' && (
             <div className="admin-grid">
               <div className="card">
                 <h3>{projForm.id ? 'Edit Project' : 'Add Project'}</h3>
@@ -993,7 +1674,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'services' && (
+          {cmsTab === 'services' && (
             <div>
               <div className="filters" role="tablist" aria-label="Services management subsections" style={{ marginBottom: 20 }}>
                 {(
@@ -1569,7 +2250,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'insights' && (
+          {cmsTab === 'insights' && (
             <div className="admin-grid">
               <div className="card">
                 <h3>{insForm.id ? 'Edit Article' : 'Add Insight Article'}</h3>
@@ -1761,7 +2442,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'team' && (
+          {cmsTab === 'team' && (
             <div className="admin-grid">
               <div className="card">
                 <h3>{teamForm.id ? 'Edit Team Member' : 'Add Team Member'}</h3>
@@ -1919,7 +2600,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'home' && (
+          {cmsTab === 'home' && (
             <div>
               <div className="filters" role="tablist" aria-label="Home page sections" style={{ marginBottom: 22 }}>
                 {(
@@ -2279,7 +2960,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'about' && (
+          {cmsTab === 'about' && (
             <div>
               <div className="filters" role="tablist" aria-label="About page sections" style={{ marginBottom: 22 }}>
                 {(
@@ -2468,7 +3149,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'process' && (
+          {cmsTab === 'process' && (
             <div>
               <div className="filters" role="tablist" aria-label="Process page sections" style={{ marginBottom: 22 }}>
                 {(
@@ -2797,7 +3478,7 @@ export default function AdminPortal({
             </div>
           )}
 
-          {tab === 'contact' && (
+          {cmsTab === 'contact' && (
             <div>
               <div className="filters" role="tablist" aria-label="Contact sections" style={{ marginBottom: 22 }}>
                 {(
@@ -2964,8 +3645,134 @@ export default function AdminPortal({
               )}
             </div>
           )}
+            </>
+          )}
         </div>
-      </section>
+      </div>
+
+      {drawerOpen && (
+        <div
+          className="notif-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin Notifications Drawer"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+        >
+          <aside className="notif-drawer">
+            <div className="notif-drawer-head">
+              <div>
+                <h3>Notifications ({bellUnreadCount} unread)</h3>
+                <p>
+                  {adminUser.isSuperadmin
+                    ? 'All client requests, assignments & task alerts'
+                    : 'Requests & tasks assigned to you'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="Close notifications drawer"
+                onClick={() => setDrawerOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="notif-drawer-tools">
+              <div className="filters" role="tablist" aria-label="Filter notifications drawer" style={{ marginBottom: 0 }}>
+                {(
+                  [
+                    ['all', 'All'],
+                    ['unread', `Unread (${bellUnreadCount})`],
+                    ['requests', 'Requests'],
+                    ['tasks', 'Tasks'],
+                  ] as [DrawerTab, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === key}
+                    aria-pressed={drawerTab === key}
+                    onClick={() => setDrawerTab(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {bellUnreadCount > 0 && (
+                <button
+                  type="button"
+                  className="btn o sm"
+                  onClick={() => void markAllNotificationsRead(adminUser).then(refreshRequests)}
+                >
+                  Mark all as read
+                </button>
+              )}
+            </div>
+
+            {drawerNotifications.length === 0 ? (
+              <p className="admin-bell-empty">
+                No notifications in this view.
+              </p>
+            ) : (
+              <ul className="notif-drawer-list">
+                {drawerNotifications.map((n) => {
+                  const meta = notificationTypeMeta(n.notificationType);
+                  const rec = findAdminEntry(n.recipientAdmin, requestsBundle.directory);
+                  return (
+                    <li key={n.id}>
+                      <button
+                        type="button"
+                        className={n.isRead ? 'admin-bell-item' : 'admin-bell-item is-unread'}
+                        onClick={() => void handleOpenNotification(n)}
+                      >
+                        <div className="admin-bell-item-top">
+                          <span className={meta.className}>{meta.label}</span>
+                          {adminUser.isSuperadmin && (
+                            <span className="pill req-admin-pill" style={{ margin: 0, fontSize: '.68rem' }}>
+                              {rec.name}
+                            </span>
+                          )}
+                          {!n.isRead && <span className="req-unread-dot" />}
+                        </div>
+                        <strong>{n.title}</strong>
+                        <span className="admin-bell-item-prev">{n.preview}</span>
+                        <span className="admin-bell-item-time">{formatRequestTimestamp(n.createdAt)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="notif-drawer-foot">
+              <button
+                type="button"
+                className="svc-scope-link"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  navigateSection('inbox');
+                }}
+              >
+                Open Inbox &amp; Activity Log &rarr;
+              </button>
+              <button
+                type="button"
+                className="svc-scope-link"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  navigateSection('tasks');
+                }}
+              >
+                Open Tasks &rarr;
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

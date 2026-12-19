@@ -215,6 +215,152 @@ export interface ContactCms {
   faq: FaqItem[];
 }
 
+export type AdminKey = 'ermias' | 'abdurahman' | 'abel' | 'fikadu' | string;
+export type AdminRole = 'superadmin' | 'admin';
+export type RequestStatus = 'New' | 'In Review' | 'Contacted' | 'Closed';
+export type SuperadminAlertMode = 'all' | 'daily';
+
+export interface AdminDirectoryEntry {
+  adminKey: AdminKey;
+  name: string;
+  roleTitle: string;
+  adminRole: AdminRole;
+  email: string;
+  telegram?: string;
+  specialties: string[];
+  superadminAlertMode?: SuperadminAlertMode;
+  isActive: boolean;
+  linkedUserId?: string;
+}
+
+export interface ServiceRequestRecord {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+  name: string;
+  email: string;
+  phone?: string;
+  organization?: string;
+  service: string;
+  budget?: string;
+  message: string;
+  assignedAdmin: AdminKey;
+  ccAdmins: AdminKey[];
+  status: RequestStatus;
+  readByAdmin: boolean;
+  readBySuperadmin: boolean;
+  emailStatus?: string;
+}
+
+export type NotificationKind =
+  | 'new_request'
+  | 'request_assigned'
+  | 'request_status_changed'
+  | 'task_assigned'
+  | 'task_reassigned'
+  | 'task_status_changed'
+  | 'admin_linked'
+  | 'admin_unlinked';
+
+export interface AdminNotificationRecord {
+  id: string;
+  requestId?: string;
+  taskId?: string;
+  recipientAdmin: AdminKey;
+  notificationRole: 'assigned' | 'cc' | 'superadmin_copy';
+  notificationType: NotificationKind;
+  title: string;
+  preview: string;
+  isRead: boolean;
+  readAt?: string;
+  createdAt: string;
+}
+
+export type TaskPriority = 'Low' | 'Medium' | 'High';
+export type TaskStatus = 'Pending' | 'In Progress' | 'Completed';
+
+export interface AdminTaskRecord {
+  id: string;
+  title: string;
+  description: string;
+  assignedTo: AdminKey;
+  assignedBy: AdminKey;
+  relatedRequestId?: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  dueDate?: string;
+  isRead: boolean;
+  readAt?: string;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_ADMIN_DIRECTORY: AdminDirectoryEntry[] = [
+  {
+    adminKey: 'ermias',
+    name: 'Ermias Gesgis',
+    roleTitle: 'Full-Stack Web Developer (Technical Assistant)',
+    adminRole: 'superadmin',
+    email: 'ermiasgesgis@gmail.com',
+    telegram: '@Orthopia_EG',
+    specialties: [
+      'Website design and development',
+      'Frontend and backend development',
+      'E-commerce development',
+      'Software & custom web applications',
+    ],
+    superadminAlertMode: 'all',
+    isActive: true,
+  },
+  {
+    adminKey: 'abdurahman',
+    name: 'Abdurahman',
+    roleTitle: 'Marketing & Business Manager',
+    adminRole: 'admin',
+    email: 'abdu438801@gmail.com',
+    telegram: '@ilahi_y',
+    specialties: [
+      'Digital marketing and advertising',
+      'Business development',
+      'Client relations and management',
+      'Marketing strategy',
+    ],
+    superadminAlertMode: 'all',
+    isActive: true,
+  },
+  {
+    adminKey: 'abel',
+    name: 'Abel',
+    roleTitle: 'Video Editor & Photographer',
+    adminRole: 'admin',
+    email: 'phetrosabel4@gmail.com',
+    telegram: '@GRACEFOR',
+    specialties: [
+      'Video editing and production',
+      'Photography and videography',
+      'Promotional video creation',
+    ],
+    superadminAlertMode: 'all',
+    isActive: true,
+  },
+  {
+    adminKey: 'fikadu',
+    name: 'Fikadu',
+    roleTitle: 'Social Media Manager',
+    adminRole: 'admin',
+    email: 'fikaduindrias@gmail.com',
+    telegram: '@Fikading',
+    specialties: [
+      'Social media account management',
+      'Content planning and scheduling',
+      'Audience engagement',
+    ],
+    superadminAlertMode: 'all',
+    isActive: true,
+  },
+];
+
 export const DEFAULT_CONTACT: ContactSettings = {
   companyEmail: 'ermiasgesgis@gmail.com',
   phone: '+251964257718',
