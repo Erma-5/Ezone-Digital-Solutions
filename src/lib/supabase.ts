@@ -1091,36 +1091,11 @@ export async function submitServiceRequest(
 export async function sendRequestEmailNotification(
   requestId: string,
 ): Promise<{ delivered: boolean; reason?: string }> {
-  if (!supabase) return { delivered: false, reason: 'Backend not configured.' };
-  try {
-    const { data, error } = await withTimeout(
-      supabase.functions.invoke('notify-request', {
-        body: {
-          action: 'new_request',
-          requestId,
-          portalBaseUrl: window.location.origin,
-        },
-      }),
-      4500,
-      'Email notification request timed out.',
-    );
-    if (error) {
-      return { delivered: false, reason: error.message };
-    }
-    if (data && typeof data === 'object' && (data as Record<string, unknown>).delivered === true) {
-      return { delivered: true };
-    }
-    const reason =
-      data && typeof data === 'object' && typeof (data as Record<string, unknown>).reason === 'string'
-        ? String((data as Record<string, unknown>).reason)
-        : 'Email provider not configured.';
-    return { delivered: false, reason };
-  } catch (err) {
-    return {
-      delivered: false,
-      reason: err instanceof Error ? err.message : 'Email notification skipped.',
-    };
-  }
+  return invokeNotifyEmailSafe({
+    action: 'new_request',
+    requestId,
+    portalBaseUrl: window.location.origin,
+  });
 }
 
 function mapAdminTaskRow(row: Record<string, unknown>): AdminTaskRecord {
@@ -1354,7 +1329,7 @@ async function invokeNotifyEmailSafe(
   try {
     const { data, error } = await withTimeout(
       supabase.functions.invoke('notify-request', { body: payload }),
-      4500,
+      10000,
       'Email notification request timed out.',
     );
     if (error) return { delivered: false, reason: error.message };

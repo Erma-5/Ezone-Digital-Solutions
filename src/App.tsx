@@ -923,7 +923,8 @@ export default function App() {
     });
 
     const assignedEntry = findAdminEntry(dbRes.routing.assignedAdmin, DEFAULT_ADMIN_DIRECTORY);
-    const fallbackSuperEmail = (contact.companyEmail || 'ermiasgesgis@gmail.com').trim();
+    const superadminEmail = 'ermiasgesgis@gmail.com';
+    const fallbackSuperEmail = (contact.companyEmail || superadminEmail).trim();
     const targetEmail = assignedEntry.email || fallbackSuperEmail;
 
     const ccEmails: string[] = [];
@@ -933,9 +934,15 @@ export default function App() {
         ccEmails.push(ccAdmin.email);
       }
     });
-    if (targetEmail.toLowerCase() !== fallbackSuperEmail.toLowerCase() && !ccEmails.includes(fallbackSuperEmail)) {
-      ccEmails.push(fallbackSuperEmail);
-    }
+    [fallbackSuperEmail, superadminEmail].forEach((extraEmail) => {
+      if (
+        extraEmail &&
+        extraEmail.toLowerCase() !== targetEmail.toLowerCase() &&
+        !ccEmails.some((e) => e.toLowerCase() === extraEmail.toLowerCase())
+      ) {
+        ccEmails.push(extraEmail);
+      }
+    });
 
     const adminPortalLink = `${window.location.origin}/#/admin?tab=requests&request=${encodeURIComponent(dbRes.requestId)}`;
     const body = `Name: ${v.nm}\nEmail: ${v.em}\nPhone: ${ph || '-'}\nOrganization: ${og || '-'}\nService: ${v.svc}\nBudget: ${bd || '-'}\nRouted To: ${assignedEntry.name}\n\nMessage:\n${v.ms}\n\nView Notification in Admin Portal:\n${adminPortalLink}`;

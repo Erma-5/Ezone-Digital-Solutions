@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -386,8 +386,9 @@ Deno.serve(async (req: Request) => {
   const directory = (admins || []) as Array<Record<string, unknown>>;
   const assignedAdmin = directory.find((a) => a.admin_key === reqRow.assigned_admin);
   const superadmins = directory.filter((a) => a.admin_role === 'superadmin');
+  const superadminFallbackEmail = 'ermiasgesgis@gmail.com';
 
-  const toEmail = assignedAdmin?.email ? String(assignedAdmin.email) : 'ermiasgesgis@gmail.com';
+  const toEmail = assignedAdmin?.email ? String(assignedAdmin.email) : superadminFallbackEmail;
   const assignedName = assignedAdmin?.name ? String(assignedAdmin.name) : String(reqRow.assigned_admin);
 
   const ccSet = new Set<string>();
@@ -404,6 +405,12 @@ Deno.serve(async (req: Request) => {
     if (alertMode === 'all' && saEmail && saEmail.toLowerCase() !== toEmail.toLowerCase()) {
       ccSet.add(saEmail);
     }
+  }
+  if (
+    superadmins.length === 0 &&
+    toEmail.toLowerCase() !== superadminFallbackEmail.toLowerCase()
+  ) {
+    ccSet.add(superadminFallbackEmail);
   }
 
   const portalLink = safePortalUrl(body.portalBaseUrl, 'requests', { key: 'request', value: requestId });
@@ -454,7 +461,7 @@ Deno.serve(async (req: Request) => {
     `Open in Admin Portal: ${portalLink}`,
   ].join('\n');
 
-  const emailRes = await sendResendEmail(
+  let emailRes = await sendResendEmail(
     resendApiKey,
     fromEmail,
     [toEmail],
@@ -464,6 +471,27 @@ Deno.serve(async (req: Request) => {
     html,
     text,
   );
+
+  // If multi-recipient delivery fails (e.g. Resend sandbox before domain verification), retry directly to Superadmin.
+  if (!emailRes.ok && (toEmail.toLowerCase() !== superadminFallbackEmail.toLowerCase() || ccSet.size > 0)) {
+    const superRecipients = superadmins
+      .filter((sa) => String(sa.superadmin_alert_mode || 'all') !== 'daily' && sa.email)
+      .map((sa) => String(sa.email));
+    const fallbackTo = superRecipients.length > 0 ? superRecipients : [superadminFallbackEmail];
+    const fallbackRes = await sendResendEmail(
+      resendApiKey,
+      fromEmail,
+      fallbackTo,
+      [],
+      reqRow.email ? String(reqRow.email) : undefined,
+      `New EZON Service Request (Routed to ${assignedName}): ${reqRow.service} — ${reqRow.name}`,
+      html,
+      text,
+    );
+    if (fallbackRes.ok) {
+      emailRes = fallbackRes;
+    }
+  }
 
   await adminClient
     .from('service_requests')
